@@ -4,7 +4,7 @@ function addMercadoPagoButtons() {
   const table = document.querySelector('#tableBody');
   if (!table) return;
   table.querySelectorAll('tr').forEach(row => {
-    if (row.querySelector('.mp-checkout')) return;
+    if (row.querySelector('.mp-checkout, .payment-link')) return;
     const id = row.querySelector('.edit-record')?.dataset.id;
     if (!id || !row.cells[0]?.textContent.trim()) return;
     const payment = records.find(record => record.id === Number(id));
