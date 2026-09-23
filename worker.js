@@ -1,0 +1,262 @@
+const resources = {
+  clients: { fields: ['name','phone','email','address','notes'], required: ['name'], searchable: ['name','phone','email','address','notes'] },
+  jobs: { fields: ['title','client_id','type','status','priority','description','amount','due_date'], required: ['title'], searchable: ['title','type','status','priority','description','due_date'] },
+  projects: { fields: ['name','client_id','status','progress','budget','notes'], required: ['name'], searchable: ['name','status','notes'] },
+  inventory: { fields: ['name','sku','quantity','min_quantity','unit_cost'], required: ['name'], searchable: ['name','sku'] },
+  payments: { fields: ['job_id','client_id','description','amount','method','status','paid_at'], required: ['description','amount'], searchable: ['description','method','status','paid_at'] }
+};
+
+const json = (body, status = 200) => Response.json(body, { status, headers: { 'Cache-Control': 'no-store' } });
+const error = (message, status = 400) => json({ error: message }, status);
+
+async function verifyMercadoPagoSignature(request, dataId, secret) {
+  if (!secret) return false;
+  const signature = request.headers.get('x-signature') || '';
+  const requestId = request.headers.get('x-request-id') || '';
+  const parts = Object.fromEntries(signature.split(',').map(item => item.trim().split('=')));
+  if (!parts.ts || !parts.v1 || !dataId || !requestId || !/^[0-9a-f]+$/i.test(parts.v1)) return false;
+  const manifest = `id:${String(dataId).toLowerCase()};request-id:${requestId};ts:${parts.ts};`;
+  const encoder = new TextEncoder();
+  const key = await crypto.subtle.importKey('raw', encoder.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['verify']);
+  const signatureBytes = Uint8Array.from(parts.v1.match(/.{2}/g) || [], byte => parseInt(byte, 16));
+  return crypto.subtle.verify('HMAC', key, signatureBytes, encoder.encode(manifest));
+}
+
+async function createCheckout(request, env, paymentId) {
+  if (!env.MERCADOPAGO_ACCESS_TOKEN) return error('Configura el secreto MERCADOPAGO_ACCESS_TOKEN en Cloudflare.', 503);
+  const payment = await env.DB.prepare(`SELECT payments.*, clients.name AS client_name, clients.email AS client_email, jobs.title AS job_title
+    FROM payments LEFT JOIN clients ON clients.id=payments.client_id LEFT JOIN jobs ON jobs.id=payments.job_id WHERE payments.id=?`).bind(paymentId).first();
+  if (!payment) return error('Pago no encontrado.', 404);
+  if (payment.status === 'Pagado') return error('Este pago ya está marcado como pagado.', 409);
+  if (payment.checkout_url) return json({ id: payment.id, checkout_url: payment.checkout_url, preference_id: payment.provider_preference_id });
+
+  const origin = new URL(request.url).origin;
+  const response = await fetch('https://api.mercadopago.com/checkout/preferences', {
+    method: 'POST', headers: { Authorization: `Bearer ${env.MERCADOPAGO_ACCESS_TOKEN}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      items: [{ id: String(payment.id), title: payment.description, description: payment.job_title || 'Servicio técnico', quantity: 1, currency_id: 'CLP', unit_price: Number(payment.amount) }],
+      payer: payment.client_email ? { email: payment.client_email } : undefined,
+      external_reference: String(payment.id),
+      notification_url: `${origin}/api/payments/webhook?source_news=webhooks`,
+      back_urls: { success: `${origin}/?payment=success`, failure: `${origin}/?payment=failure`, pending: `${origin}/?payment=pending` },
+      auto_return: 'approved', metadata: { tecphone_payment_id: payment.id }
+    })
+  });
+  const preference = await response.json();
+  if (!response.ok) {
+    console.error('Mercado Pago preference error:', preference);
+    return error('Mercado Pago no pudo crear el link. Revisa las credenciales y los datos del pago.', 502);
+  }
+  await env.DB.prepare(`UPDATE payments SET provider='Mercado Pago', provider_preference_id=?, checkout_url=?, external_reference=?, method='Mercado Pago' WHERE id=?`)
+    .bind(preference.id, preference.init_point, String(payment.id), payment.id).run();
+  return json({ id: payment.id, checkout_url: preference.init_point, preference_id: preference.id }, 201);
+}
+
+async function handleWebhook(request, env) {
+  const url = new URL(request.url);
+  let body = {};
+  try { body = await request.json(); } catch {}
+  const type = url.searchParams.get('type') || body.type;
+  const dataId = url.searchParams.get('data.id') || body.data?.id;
+  if (type !== 'payment' || !dataId) return new Response(null, { status: 200 });
+  if (!await verifyMercadoPagoSignature(request, dataId, env.MERCADOPAGO_WEBHOOK_SECRET)) return error('Firma de notificación no válida.', 401);
+  if (!env.MERCADOPAGO_ACCESS_TOKEN) return error('Falta configurar el Access Token.', 503);
+
+  const response = await fetch(`https://api.mercadopago.com/v1/payments/${encodeURIComponent(dataId)}`, { headers: { Authorization: `Bearer ${env.MERCADOPAGO_ACCESS_TOKEN}` } });
+  if (!response.ok) return new Response(null, { status: 502 });
+  const detail = await response.json();
+  const paymentId = Number(detail.external_reference || detail.metadata?.tecphone_payment_id);
+  if (!Number.isSafeInteger(paymentId)) return new Response(null, { status: 200 });
+  const local = await env.DB.prepare('SELECT id, amount FROM payments WHERE id=?').bind(paymentId).first();
+  if (!local || detail.currency_id !== 'CLP' || Math.round(Number(detail.transaction_amount) * 100) !== Math.round(Number(local.amount) * 100)) return new Response(null, { status: 200 });
+  const status = ({ approved: 'Pagado', pending: 'Pendiente', in_process: 'Pendiente', authorized: 'Pendiente', rejected: 'Rechazado', cancelled: 'Cancelado', refunded: 'Reembolsado', charged_back: 'Reembolsado' })[detail.status];
+  if (status) await env.DB.prepare('UPDATE payments SET status=?, provider_payment_id=?, paid_at=? WHERE id=?')
+    .bind(status, String(detail.id), status === 'Pagado' ? new Date().toISOString().slice(0,10) : '', paymentId).run();
+  return new Response(null, { status: 200 });
+}
+
+async function handleCollection(request, env, table, schema, id) {
+  if (!id && request.method === 'GET') {
+    const q = new URL(request.url).searchParams.get('q')?.trim();
+    const joins = ['jobs','projects'].includes(table) ? ' LEFT JOIN clients ON clients.id='+table+'.client_id'
+      : table === 'payments' ? ' LEFT JOIN clients ON clients.id=payments.client_id LEFT JOIN jobs ON jobs.id=payments.job_id' : '';
+    const extra = ['jobs','projects'].includes(table) ? ', clients.name AS client_name'
+      : table === 'payments' ? ', clients.name AS client_name, jobs.title AS job_title' : '';
+    const where = q ? ` WHERE ${schema.searchable.map(field => `CAST(${table}.${field} AS TEXT) LIKE ?`).join(' OR ')}` : '';
+    const values = q ? schema.searchable.map(() => `%${q}%`) : [];
+    const rows = await env.DB.prepare(`SELECT ${table}.*${extra} FROM ${table}${joins}${where} ORDER BY ${table}.id DESC`).bind(...values).all();
+    return json(rows.results);
+  }
+
+  if (!id && request.method === 'POST') {
+    let body;
+    try { body = await request.json(); } catch { return error('El cuerpo debe ser JSON válido.'); }
+    for (const field of schema.required) if (body[field] === undefined || String(body[field]).trim() === '') return error(`El campo ${field} es obligatorio.`);
+    const fields = schema.fields.filter(field => body[field] !== undefined);
+    if (!fields.length) return error('No hay datos para guardar.');
+    const values = fields.map(field => body[field] ?? null);
+    const result = await env.DB.prepare(`INSERT INTO ${table} (${fields.join(',')}) VALUES (${fields.map(() => '?').join(',')})`).bind(...values).run();
+    const record = await env.DB.prepare(`SELECT * FROM ${table} WHERE id=?`).bind(result.meta.last_row_id).first();
+    return json(record, 201);
+  }
+
+  if (id && request.method === 'PUT') {
+    let body;
+    try { body = await request.json(); } catch { return error('El cuerpo debe ser JSON válido.'); }
+    const fields = schema.fields.filter(field => body[field] !== undefined);
+    if (!fields.length) return error('No hay cambios para guardar.');
+    const result = await env.DB.prepare(`UPDATE ${table} SET ${fields.map(field => `${field}=?`).join(',')} WHERE id=?`).bind(...fields.map(field => body[field] ?? null), id).run();
+    if (!result.meta.changes) return error('Registro no encontrado.', 404);
+    return json(await env.DB.prepare(`SELECT * FROM ${table} WHERE id=?`).bind(id).first());
+  }
+
+  if (id && request.method === 'DELETE') {
+    const result = await env.DB.prepare(`DELETE FROM ${table} WHERE id=?`).bind(id).run();
+    return result.meta.changes ? new Response(null, { status: 204 }) : error('Registro no encontrado.', 404);
+  }
+  return error('Método no permitido.', 405);
+}
+
+async function dashboard(env) {
+  const [clients, openJobs, activeProjects, lowStock, income, pendingPayments, recentJobs] = await Promise.all([
+    env.DB.prepare('SELECT count(*) AS n FROM clients').first(),
+    env.DB.prepare("SELECT count(*) AS n FROM jobs WHERE status NOT IN ('Completado','Cancelado')").first(),
+    env.DB.prepare("SELECT count(*) AS n FROM projects WHERE status='Activo'").first(),
+    env.DB.prepare('SELECT count(*) AS n FROM inventory WHERE quantity <= min_quantity').first(),
+    env.DB.prepare("SELECT COALESCE(sum(amount),0) AS n FROM payments WHERE status='Pagado'").first(),
+    env.DB.prepare("SELECT COALESCE(sum(amount),0) AS n FROM payments WHERE status='Pendiente'").first(),
+    env.DB.prepare('SELECT jobs.*, clients.name AS client_name FROM jobs LEFT JOIN clients ON clients.id=jobs.client_id ORDER BY jobs.id DESC LIMIT 5').all()
+  ]);
+  return json({ clients: clients.n, openJobs: openJobs.n, activeProjects: activeProjects.n, lowStock: lowStock.n, income: income.n, pendingPayments: pendingPayments.n, recentJobs: recentJobs.results });
+}
+
+const encoder = new TextEncoder();
+const b64url = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+const fromB64url = value => Uint8Array.from(atob(value.replace(/-/g,'+').replace(/_/g,'/').padEnd(Math.ceil(value.length/4)*4,'=')), c=>c.charCodeAt(0));
+const bytesToHex = bytes => [...new Uint8Array(bytes)].map(byte=>byte.toString(16).padStart(2,'0')).join('');
+const validUsername = value => typeof value==='string' && /^[A-Za-z0-9_.-]{3,30}$/.test(value);
+function equalText(a,b) { const x=encoder.encode(String(a)), y=encoder.encode(String(b)); let diff=x.length^y.length; for(let i=0;i<Math.max(x.length,y.length);i++) diff|=(x[i]||0)^(y[i]||0); return diff===0; }
+async function derivePassword(password,saltHex) {
+  const salt=Uint8Array.from(saltHex.match(/.{2}/g)||[],part=>parseInt(part,16));
+  const key=await crypto.subtle.importKey('raw',encoder.encode(password),'PBKDF2',false,['deriveBits']);
+  const bits=await crypto.subtle.deriveBits({name:'PBKDF2',salt,iterations:210000,hash:'SHA-256'},key,256);
+  return bytesToHex(bits);
+}
+async function passwordRecord(password) {
+  const salt=crypto.getRandomValues(new Uint8Array(16));
+  const saltHex=bytesToHex(salt);
+  return {salt:saltHex,hash:await derivePassword(password,saltHex)};
+}
+async function sessionToken(user,secret) {
+  const payload=b64url(encoder.encode(JSON.stringify({id:user.id,version:user.session_version,exp:Date.now()+7*24*60*60*1000})));
+  const key=await crypto.subtle.importKey('raw',encoder.encode(secret),{name:'HMAC',hash:'SHA-256'},false,['sign']);
+  return `${payload}.${b64url(await crypto.subtle.sign('HMAC',key,encoder.encode(payload)))}`;
+}
+async function getSessionUser(request,env) {
+  const secret=env.APP_SESSION_SECRET||''; if(secret.length<32)return null;
+  const token=(request.headers.get('cookie')||'').split(';').map(x=>x.trim()).find(x=>x.startsWith('tp_session='))?.slice('tp_session='.length);
+  if(!token)return null;
+  try {
+    const [payload,signature]=decodeURIComponent(token).split('.');
+    const key=await crypto.subtle.importKey('raw',encoder.encode(secret),{name:'HMAC',hash:'SHA-256'},false,['verify']);
+    if(!await crypto.subtle.verify('HMAC',key,fromB64url(signature),encoder.encode(payload)))return null;
+    const data=JSON.parse(new TextDecoder().decode(fromB64url(payload)));
+    if(data.exp<Date.now())return null;
+    const user=await env.DB.prepare('SELECT id, username, avatar_data_url, session_version, must_change_password FROM app_users WHERE id=?').bind(data.id).first();
+    return user&&user.session_version===data.version?user:null;
+  } catch { return null; }
+}
+function sessionCookie(token,request) {
+  const secure=new URL(request.url).protocol==='https:'?' Secure':'';
+  return `tp_session=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=604800${secure}`;
+}
+async function authStatus(request,env) {
+  const user=await env.DB.prepare('SELECT id, username, avatar_data_url, session_version, must_change_password FROM app_users WHERE id=1').first();
+  const authenticated=user?await getSessionUser(request,env):null;
+  return json({setupRequired:!user,setupAvailable:Boolean(env.APP_SETUP_KEY&&(env.APP_SESSION_SECRET||'').length>=32),authenticated:Boolean(authenticated),user:authenticated?{username:authenticated.username,avatar_data_url:authenticated.avatar_data_url,must_change_password:Boolean(authenticated.must_change_password)}:undefined});
+}
+async function authSetup(request,env) {
+  if(!env.APP_SETUP_KEY||(env.APP_SESSION_SECRET||'').length<32)return error('Configura los secretos APP_SETUP_KEY y APP_SESSION_SECRET en Cloudflare antes de crear la cuenta.',503);
+  if(await env.DB.prepare('SELECT id FROM app_users LIMIT 1').first())return error('La cuenta inicial ya fue creada. Inicia sesión.',409);
+  let body;try{body=await request.json();}catch{return error('El cuerpo debe ser JSON válido.');}
+  if(!equalText(body.setupKey||'',env.APP_SETUP_KEY))return error('Clave de instalación incorrecta.',401);
+  if(!validUsername(body.username))return error('El nombre de usuario debe tener 3–30 caracteres: letras, números, punto, guion o guion bajo.');
+  if(typeof body.password!=='string'||body.password.length<8||body.password.length>200)return error('La contraseña debe tener entre 8 y 200 caracteres.');
+  const credentials=await passwordRecord(body.password);
+  try {
+    await env.DB.prepare('INSERT INTO app_users (id,username,password_salt,password_hash) VALUES (1,?,?,?)').bind(body.username,credentials.salt,credentials.hash).run();
+    const user=await env.DB.prepare('SELECT id, username, avatar_data_url, session_version, must_change_password FROM app_users WHERE id=1').first();
+    return new Response(JSON.stringify({ok:true}),{status:201,headers:{'Content-Type':'application/json','Cache-Control':'no-store','Set-Cookie':sessionCookie(await sessionToken(user,env.APP_SESSION_SECRET),request)}});
+  } catch {return error('No se pudo crear la cuenta inicial.',409);}
+}
+async function authLogin(request,env) {
+  if((env.APP_SESSION_SECRET||'').length<32)return error('APP_SESSION_SECRET no está configurado correctamente.',503);
+  const sessionKey=await crypto.subtle.importKey('raw',encoder.encode(env.APP_SESSION_SECRET),{name:'HMAC',hash:'SHA-256'},false,['sign']);
+  const ip=request.headers.get('cf-connecting-ip')||'unknown';
+  const attemptKey=bytesToHex(await crypto.subtle.sign('HMAC',sessionKey,encoder.encode(ip)));
+  const now=Date.now(),attempt=await env.DB.prepare('SELECT window_started_at, attempts, locked_until FROM auth_attempts WHERE key=?').bind(attemptKey).first();
+  if(attempt&&attempt.locked_until>now)return error('Demasiados intentos. Espera 15 minutos e inténtalo de nuevo.',429);
+  async function failedAttempt(){
+    if(!attempt||now-attempt.window_started_at>15*60*1000)await env.DB.prepare(`INSERT INTO auth_attempts (key,window_started_at,attempts,locked_until) VALUES (?,?,1,0) ON CONFLICT(key) DO UPDATE SET window_started_at=excluded.window_started_at,attempts=1,locked_until=0`).bind(attemptKey,now).run();
+    else {const attempts=attempt.attempts+1;await env.DB.prepare('UPDATE auth_attempts SET attempts=?,locked_until=? WHERE key=?').bind(attempts,attempts>=5?now+15*60*1000:0,attemptKey).run();}
+  }
+  let body;try{body=await request.json();}catch{return error('El cuerpo debe ser JSON válido.');}
+  const user=await env.DB.prepare('SELECT * FROM app_users WHERE id=1').first();
+  if(!user||typeof body.username!=='string'||typeof body.password!=='string'||body.username.toLowerCase()!==user.username.toLowerCase()){await failedAttempt();return error('Usuario o contraseña incorrectos.',401);}
+  const hash=await derivePassword(body.password,user.password_salt);
+  if(!equalText(hash,user.password_hash)){await failedAttempt();return error('Usuario o contraseña incorrectos.',401);}
+  await env.DB.prepare('DELETE FROM auth_attempts WHERE key=?').bind(attemptKey).run();
+  return new Response(JSON.stringify({ok:true}),{headers:{'Content-Type':'application/json','Cache-Control':'no-store','Set-Cookie':sessionCookie(await sessionToken(user,env.APP_SESSION_SECRET),request)}});
+}
+async function profileUpdate(request,env,user) {
+  let body;try{body=await request.json();}catch{return error('El cuerpo debe ser JSON válido.');}
+  if(!validUsername(body.username))return error('El nombre de usuario debe tener 3–30 caracteres: letras, números, punto, guion o guion bajo.');
+  const current=await env.DB.prepare('SELECT * FROM app_users WHERE id=1').first();
+  if(typeof body.currentPassword!=='string'||!equalText(await derivePassword(body.currentPassword,current.password_salt),current.password_hash))return error('La contraseña actual no es correcta.',401);
+  if(body.newPassword&&(typeof body.newPassword!=='string'||body.newPassword.length<8||body.newPassword.length>200))return error('La nueva contraseña debe tener entre 8 y 200 caracteres.');
+  if(current.must_change_password&&!body.newPassword)return error('Debes elegir una contraseña nueva para completar el primer acceso.');
+  if(body.avatarDataUrl&&(typeof body.avatarDataUrl!=='string'||body.avatarDataUrl.length>350000||!/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+=*$/.test(body.avatarDataUrl)))return error('La foto debe ser JPEG, PNG o WebP y no superar el tamaño permitido.');
+  const duplicate=await env.DB.prepare('SELECT id FROM app_users WHERE lower(username)=lower(?) AND id<>1').bind(body.username).first();
+  if(duplicate)return error('Ese nombre de usuario ya está en uso.',409);
+  const credentials=body.newPassword?await passwordRecord(body.newPassword):{salt:current.password_salt,hash:current.password_hash};
+  const avatar=body.removeAvatar?'':body.avatarDataUrl||current.avatar_data_url||'';
+  await env.DB.prepare('UPDATE app_users SET username=?,password_salt=?,password_hash=?,avatar_data_url=?,must_change_password=CASE WHEN ?<>0 THEN 0 ELSE must_change_password END,session_version=session_version+1 WHERE id=1')
+    .bind(body.username,credentials.salt,credentials.hash,avatar,body.newPassword?1:0).run();
+  const updated=await env.DB.prepare('SELECT id, username, avatar_data_url, session_version, must_change_password FROM app_users WHERE id=1').first();
+  return new Response(JSON.stringify({ok:true,user:{username:updated.username,avatar_data_url:updated.avatar_data_url,must_change_password:Boolean(updated.must_change_password)}}),{headers:{'Content-Type':'application/json','Cache-Control':'no-store','Set-Cookie':sessionCookie(await sessionToken(updated,env.APP_SESSION_SECRET),request)}});
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    try {
+      if (url.pathname === '/api/health' && request.method === 'GET') return json({ ok: true });
+      if (url.pathname === '/api/payments/webhook' && request.method === 'POST') return await handleWebhook(request, env);
+      if (url.pathname === '/api/auth/status' && request.method === 'GET') return await authStatus(request,env);
+      if (url.pathname === '/api/auth/setup' && request.method === 'POST') return await authSetup(request,env);
+      if (url.pathname === '/api/auth/login' && request.method === 'POST') return await authLogin(request,env);
+      if (url.pathname === '/api/auth/logout' && request.method === 'POST') return new Response(JSON.stringify({ok:true}),{headers:{'Content-Type':'application/json','Set-Cookie':'tp_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0'}});
+      const publicAuthRoutes=['/api/auth/status','/api/auth/setup','/api/auth/login','/api/auth/logout'];
+      let authenticatedUser=null;
+      if(url.pathname.startsWith('/api/')&&!publicAuthRoutes.includes(url.pathname)) {
+        authenticatedUser=await getSessionUser(request,env);
+        if(!authenticatedUser)return error((env.APP_SESSION_SECRET||'').length<32?'Configura APP_SESSION_SECRET en los secretos de Cloudflare.':'Inicia sesión para continuar.',(env.APP_SESSION_SECRET||'').length<32?503:401);
+        if(authenticatedUser.must_change_password&&url.pathname!=='/api/auth/profile')return error('Cambia la contraseña temporal antes de continuar.',403);
+      }
+      if(url.pathname==='/api/auth/profile'&&request.method==='GET')return json({username:authenticatedUser.username,avatar_data_url:authenticatedUser.avatar_data_url,must_change_password:Boolean(authenticatedUser.must_change_password)});
+      if(url.pathname==='/api/auth/profile'&&request.method==='PUT')return await profileUpdate(request,env,authenticatedUser);
+      if (url.pathname === '/api/dashboard' && request.method === 'GET') return await dashboard(env);
+
+      const checkout = url.pathname.match(/^\/api\/payments\/(\d+)\/checkout$/);
+      if (checkout && request.method === 'POST') return await createCheckout(request, env, Number(checkout[1]));
+
+      const match = url.pathname.match(/^\/api\/(clients|jobs|projects|inventory|payments)(?:\/(\d+))?$/);
+      if (match) return await handleCollection(request, env, match[1], resources[match[1]], match[2] ? Number(match[2]) : null);
+      if (url.pathname.startsWith('/api/')) return error('Ruta API no encontrada.', 404);
+      return env.ASSETS.fetch(request);
+    } catch (cause) {
+      console.error('TecPhone Pro Worker error:', cause);
+      return error('No se pudo completar la solicitud.', 500);
+    }
+  }
+};

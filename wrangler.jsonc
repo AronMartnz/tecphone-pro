@@ -1,0 +1,20 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "tecphone-pro",
+  "main": "worker.js",
+  "compatibility_date": "2026-09-23",
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "tecphone-pro",
+      "database_id": "840adea8-672d-4813-93e9-636127f6d7a5",
+      "migrations_dir": "migrations"
+    }
+  ]
+}
