@@ -250,6 +250,8 @@ export default {
       const checkout = url.pathname.match(/^\/api\/payments\/(\d+)\/checkout$/);
       if (checkout && request.method === 'POST') return await createCheckout(request, env, Number(checkout[1]));
 
+      const paymentRefresh = url.pathname.match(/^\/api\/payments\/(\d+)\/refresh$/);
+      if (paymentRefresh && request.method === 'POST') return await refreshMercadoPagoPayment(env, Number(paymentRefresh[1]));
       const match = url.pathname.match(/^\/api\/(clients|jobs|projects|inventory|payments)(?:\/(\d+))?$/);
       if (match) return await handleCollection(request, env, match[1], resources[match[1]], match[2] ? Number(match[2]) : null);
       if (url.pathname.startsWith('/api/')) return error('Ruta API no encontrada.', 404);
@@ -260,3 +262,29 @@ export default {
     }
   }
 };
+
+
+async function refreshMercadoPagoPayment(env, paymentId) {
+  if (!env.MERCADOPAGO_ACCESS_TOKEN) return error('Configura el secreto MERCADOPAGO_ACCESS_TOKEN en Cloudflare.', 503);
+  const local = await env.DB.prepare('SELECT id, amount, status, provider, external_reference FROM payments WHERE id=?').bind(paymentId).first();
+  if (!local) return error('Pago no encontrado.', 404);
+  if (local.provider !== 'Mercado Pago' || !local.external_reference) return error('Este pago no tiene un link de Mercado Pago asociado.', 409);
+  const params = new URLSearchParams({ external_reference: String(local.external_reference), sort: 'date_created', criteria: 'desc', limit: '20' });
+  const response = await fetch('https://api.mercadopago.com/v1/payments/search?' + params, { headers: { Authorization: 'Bearer ' + env.MERCADOPAGO_ACCESS_TOKEN } });
+  if (!response.ok) {
+    console.error('Mercado Pago payment search failed:', response.status);
+    return error('No se pudo consultar Mercado Pago. Comprueba el Access Token configurado en Cloudflare.', 502);
+  }
+  const result = await response.json();
+  const matches = (result.results || []).filter(payment =>
+    String(payment.external_reference || payment.metadata?.tecphone_payment_id || '') === String(local.external_reference) &&
+    payment.currency_id === 'CLP' && Math.round(Number(payment.transaction_amount) * 100) === Math.round(Number(local.amount) * 100)
+  );
+  const detail = matches.find(payment => payment.status === 'approved') || matches[0];
+  if (!detail) return json({ status: local.status, updated: false, message: 'Mercado Pago aún no encuentra un pago válido para este link.' });
+  const status = ({ approved: 'Pagado', pending: 'Pendiente', in_process: 'Pendiente', authorized: 'Pendiente', rejected: 'Rechazado', cancelled: 'Cancelado', refunded: 'Reembolsado', charged_back: 'Reembolsado' })[detail.status];
+  if (!status) return json({ status: local.status, updated: false, message: 'Mercado Pago devolvió un estado que la app no reconoce.' });
+  await env.DB.prepare('UPDATE payments SET status=?, provider_payment_id=?, paid_at=? WHERE id=?')
+    .bind(status, String(detail.id), status === 'Pagado' ? (detail.date_approved || new Date().toISOString()).slice(0,10) : '', paymentId).run();
+  return json({ status, updated: true, message: status === 'Pagado' ? 'Pago confirmado en Mercado Pago.' : 'Estado consultado: ' + status + '.' });
+}
