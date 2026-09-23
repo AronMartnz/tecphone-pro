@@ -139,7 +139,7 @@ function equalText(a,b) { const x=encoder.encode(String(a)), y=encoder.encode(St
 async function derivePassword(password,saltHex) {
   const salt=Uint8Array.from(saltHex.match(/.{2}/g)||[],part=>parseInt(part,16));
   const key=await crypto.subtle.importKey('raw',encoder.encode(password),'PBKDF2',false,['deriveBits']);
-  const bits=await crypto.subtle.deriveBits({name:'PBKDF2',salt,iterations:,hash:'SHA-256'},key,256);
+  const bits=await crypto.subtle.deriveBits({name:'PBKDF2',salt,iterations:,hash:'SHA-256100000'},key,256);
   return bytesToHex(bits);
 }
 async function passwordRecord(password) {
