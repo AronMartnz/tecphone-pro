@@ -226,6 +226,102 @@ async function profileUpdate(request,env,user) {
   return new Response(JSON.stringify({ok:true,user:{username:updated.username,avatar_data_url:updated.avatar_data_url,must_change_password:Boolean(updated.must_change_password)}}),{headers:{'Content-Type':'application/json','Cache-Control':'no-store','Set-Cookie':sessionCookie(await sessionToken(updated,env.APP_SESSION_SECRET),request)}});
 }
 
+
+const backupSchemas = {
+  clients: ['id','name','phone','email','address','notes','created_at'],
+  jobs: ['id','title','client_id','type','status','priority','description','amount','due_date','created_at'],
+  projects: ['id','name','client_id','status','progress','budget','notes','created_at'],
+  inventory: ['id','name','sku','quantity','min_quantity','unit_cost','created_at'],
+  payments: ['id','job_id','client_id','description','amount','method','status','paid_at','provider','provider_preference_id','provider_payment_id','checkout_url','external_reference','created_at']
+};
+const backupOrder = ['clients','jobs','projects','inventory','payments'];
+const MAX_BACKUP_BYTES = 850000;
+async function ensureBackupsTable(env) {
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS app_backups (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    label TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'manual',
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    counts_json TEXT NOT NULL,
+    snapshot_json TEXT NOT NULL
+  )`).run();
+}
+async function captureAppData(env) {
+  const entries = await Promise.all(backupOrder.map(async table => {
+    const rows = await env.DB.prepare(`SELECT ${backupSchemas[table].join(',')} FROM ${table} ORDER BY id`).all();
+    return [table, rows.results || []];
+  }));
+  const data = Object.fromEntries(entries);
+  const counts = Object.fromEntries(backupOrder.map(table => [table, data[table].length]));
+  const snapshot = JSON.stringify({version:1,tables:data});
+  if (new TextEncoder().encode(snapshot).byteLength > MAX_BACKUP_BYTES) throw new Error('El respaldo supera el tamaño admitido por la app. No se cambió ningún dato.');
+  return {snapshot,counts,data};
+}
+async function listBackups(env) {
+  await ensureBackupsTable(env);
+  const result = await env.DB.prepare('SELECT id,label,kind,created_at,counts_json,length(snapshot_json) AS size_bytes FROM app_backups ORDER BY id DESC LIMIT 100').all();
+  return json((result.results||[]).map(row => ({id:row.id,label:row.label,kind:row.kind,created_at:row.created_at,counts:JSON.parse(row.counts_json),size_bytes:row.size_bytes})));
+}
+async function createBackup(env, label='Copia manual') {
+  await ensureBackupsTable(env);
+  const captured = await captureAppData(env);
+  const result = await env.DB.prepare('INSERT INTO app_backups (label,kind,counts_json,snapshot_json) VALUES (?,?,?,?)')
+    .bind(label,'manual',JSON.stringify(captured.counts),captured.snapshot).run();
+  const saved = await env.DB.prepare('SELECT id,label,kind,created_at,counts_json,length(snapshot_json) AS size_bytes FROM app_backups WHERE id=?').bind(result.meta.last_row_id).first();
+  return {id:saved.id,label:saved.label,kind:saved.kind,created_at:saved.created_at,counts:JSON.parse(saved.counts_json),size_bytes:saved.size_bytes};
+}
+function validBackupData(snapshot) {
+  if (!snapshot || snapshot.version!==1 || !snapshot.tables) return false;
+  let total=0;
+  for (const table of backupOrder) {
+    const rows=snapshot.tables[table];
+    if (!Array.isArray(rows)) return false;
+    total+=rows.length;
+    if(total>2500)return false;
+    for(const row of rows) {
+      if(!row || typeof row!=='object' || Array.isArray(row) || Object.keys(row).some(key=>!backupSchemas[table].includes(key)) || !Number.isSafeInteger(Number(row.id)) || Number(row.id)<1) return false;
+    }
+  }
+  return true;
+}
+async function restoreBackup(env, backupId) {
+  await ensureBackupsTable(env);
+  const selected=await env.DB.prepare('SELECT id,label,snapshot_json FROM app_backups WHERE id=?').bind(backupId).first();
+  if(!selected)return error('No encontramos ese punto de recuperación.',404);
+  let target;
+  try { target=JSON.parse(selected.snapshot_json); } catch { return error('El punto de recuperación está dañado. No se modificó ningún dato.',409); }
+  if(!validBackupData(target))return error('El punto de recuperación no es compatible o supera el límite seguro. No se modificó ningún dato.',409);
+
+  let current;
+  try { current=await captureAppData(env); } catch (cause) { return error(cause.message||'No se pudo guardar el estado actual. No se modificó ningún dato.',413); }
+  const timestamp=new Date().toISOString();
+  const safetyLabel=`Seguridad antes de restaurar · ${selected.label} · ${timestamp.slice(0,16).replace('T',' ')}`;
+  const statements=[
+    env.DB.prepare('INSERT INTO app_backups (label,kind,counts_json,snapshot_json,created_at) VALUES (?,?,?,?,?)').bind(safetyLabel,'safety',JSON.stringify(current.counts),current.snapshot,timestamp),
+    env.DB.prepare('DELETE FROM payments'),
+    env.DB.prepare('DELETE FROM jobs'),
+    env.DB.prepare('DELETE FROM projects'),
+    env.DB.prepare('DELETE FROM inventory'),
+    env.DB.prepare('DELETE FROM clients')
+  ];
+  for(const table of backupOrder) {
+    const rows=target.tables[table];
+    const fields=backupSchemas[table];
+    for(let i=0;i<rows.length;i+=5) {
+      const group=rows.slice(i,i+5);
+      const tuples=group.map(()=>`(${fields.map(()=>'?').join(',')})`).join(',');
+      statements.push(env.DB.prepare(`INSERT INTO ${table} (${fields.join(',')}) VALUES ${tuples}`).bind(...group.flatMap(row=>fields.map(field=>row[field]??null))));
+    }
+  }
+  try {
+    await env.DB.batch(statements);
+    return json({ok:true,restoredId:selected.id,safetyLabel,message:'Se restauró el punto elegido. El estado anterior quedó guardado en Copias de seguridad.'});
+  } catch (cause) {
+    console.error('Backup restore failed:',cause);
+    return error('No se pudo completar la restauración. La base de datos mantuvo su estado anterior.',409);
+  }
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -245,6 +341,10 @@ export default {
       }
       if(url.pathname==='/api/auth/profile'&&request.method==='GET')return json({username:authenticatedUser.username,avatar_data_url:authenticatedUser.avatar_data_url,must_change_password:Boolean(authenticatedUser.must_change_password)});
       if(url.pathname==='/api/auth/profile'&&request.method==='PUT')return await profileUpdate(request,env,authenticatedUser);
+      if(url.pathname==='/api/backups'&&request.method==='GET')return await listBackups(env);
+      if(url.pathname==='/api/backups'&&request.method==='POST')return json(await createBackup(env),201);
+      const restoreMatch=url.pathname.match(/^\/api\/backups\/(\d+)\/restore$/);
+      if(restoreMatch&&request.method==='POST'){let body;try{body=await request.json();}catch{return error('Confirma la restauración para continuar.');}if(body.confirm!==true)return error('Confirma la restauración para continuar.');return await restoreBackup(env,Number(restoreMatch[1]));}
       if (url.pathname === '/api/dashboard' && request.method === 'GET') return await dashboard(env);
 
       const checkout = url.pathname.match(/^\/api\/payments\/(\d+)\/checkout$/);
