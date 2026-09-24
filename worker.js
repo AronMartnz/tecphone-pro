@@ -139,13 +139,33 @@ async function handleCollection(request, env, table, schema, id) {
   return error('Método no permitido.', 405);
 }
 
+function chileMonthKey(value = new Date()) {
+  const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Santiago', year: 'numeric', month: '2-digit' }).formatToParts(value);
+  return `${parts.find(part => part.type === 'year').value}-${parts.find(part => part.type === 'month').value}`;
+}
+
+async function incomeReport(env, request) {
+  const month = new URL(request.url).searchParams.get('month') || 'all';
+  if (month !== 'all' && !/^[0-9]{4}-(0[1-9]|1[0-2])$/.test(month)) return error('El mes seleccionado no es válido.');
+  const filter = month === 'all' ? '' : " AND substr(COALESCE(p.paid_at,''),1,7)=?";
+  const params = month === 'all' ? [] : [month];
+  const [summary, rows] = await Promise.all([
+    env.DB.prepare(`SELECT COALESCE(sum(p.amount),0) AS total, count(*) AS count FROM payments p WHERE p.status='Pagado'${filter}`).bind(...params).first(),
+    env.DB.prepare(`SELECT p.*, clients.name AS client_name, jobs.title AS job_title
+      FROM payments p LEFT JOIN clients ON clients.id=p.client_id LEFT JOIN jobs ON jobs.id=p.job_id
+      WHERE p.status='Pagado'${filter}
+      ORDER BY CASE WHEN p.paid_at='' THEN 1 ELSE 0 END, p.paid_at DESC, p.id DESC`).bind(...params).all()
+  ]);
+  return json({ month, total: Number(summary.total) || 0, count: Number(summary.count) || 0, payments: rows.results || [] });
+}
+
 async function dashboard(env) {
   const [clients, openJobs, activeProjects, lowStock, income, pendingPayments, recentJobs] = await Promise.all([
     env.DB.prepare('SELECT count(*) AS n FROM clients').first(),
     env.DB.prepare("SELECT count(*) AS n FROM jobs WHERE status NOT IN ('Completado','Cancelado')").first(),
     env.DB.prepare("SELECT count(*) AS n FROM projects WHERE status='Activo'").first(),
     env.DB.prepare('SELECT count(*) AS n FROM inventory WHERE quantity <= min_quantity').first(),
-    env.DB.prepare("SELECT COALESCE(sum(amount),0) AS n FROM payments WHERE status='Pagado'").first(),
+    env.DB.prepare("SELECT COALESCE(sum(amount),0) AS n FROM payments WHERE status='Pagado' AND substr(COALESCE(paid_at,''),1,7)=?").bind(chileMonthKey()).first(),
     env.DB.prepare("SELECT COALESCE(sum(amount),0) AS n FROM payments WHERE status='Pendiente'").first(),
     env.DB.prepare('SELECT jobs.*, clients.name AS client_name FROM jobs LEFT JOIN clients ON clients.id=jobs.client_id ORDER BY jobs.id DESC LIMIT 5').all()
   ]);
@@ -383,6 +403,7 @@ export default {
       const restoreMatch=url.pathname.match(/^\/api\/backups\/(\d+)\/restore$/);
       if(restoreMatch&&request.method==='POST'){let body;try{body=await request.json();}catch{return error('Confirma la restauración para continuar.');}if(body.confirm!==true)return error('Confirma la restauración para continuar.');return await restoreBackup(env,Number(restoreMatch[1]));}
       if (url.pathname === '/api/dashboard' && request.method === 'GET') return await dashboard(env);
+      if (url.pathname === '/api/income' && request.method === 'GET') return await incomeReport(env, request);
 
       const checkout = url.pathname.match(/^\/api\/payments\/(\d+)\/checkout$/);
       if (checkout && request.method === 'POST') return await createCheckout(request, env, Number(checkout[1]));
