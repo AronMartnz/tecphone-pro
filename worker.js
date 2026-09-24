@@ -262,11 +262,11 @@ async function listBackups(env) {
   const result = await env.DB.prepare('SELECT id,label,kind,created_at,counts_json,length(snapshot_json) AS size_bytes FROM app_backups ORDER BY id DESC LIMIT 100').all();
   return json((result.results||[]).map(row => ({id:row.id,label:row.label,kind:row.kind,created_at:row.created_at,counts:JSON.parse(row.counts_json),size_bytes:row.size_bytes})));
 }
-async function createBackup(env, label='Copia manual') {
+async function createBackup(env, label='Copia manual', kind='manual') {
   await ensureBackupsTable(env);
   const captured = await captureAppData(env);
   const result = await env.DB.prepare('INSERT INTO app_backups (label,kind,counts_json,snapshot_json) VALUES (?,?,?,?)')
-    .bind(label,'manual',JSON.stringify(captured.counts),captured.snapshot).run();
+    .bind(label,kind,JSON.stringify(captured.counts),captured.snapshot).run();
   const saved = await env.DB.prepare('SELECT id,label,kind,created_at,counts_json,length(snapshot_json) AS size_bytes FROM app_backups WHERE id=?').bind(result.meta.last_row_id).first();
   return {id:saved.id,label:saved.label,kind:saved.kind,created_at:saved.created_at,counts:JSON.parse(saved.counts_json),size_bytes:saved.size_bytes};
 }
@@ -323,6 +323,21 @@ async function restoreBackup(env, backupId) {
 }
 
 export default {
+  async scheduled(controller, env, ctx) {
+    ctx.waitUntil((async () => {
+      try {
+        await ensureBackupsTable(env);
+        const latest = await env.DB.prepare("SELECT created_at FROM app_backups WHERE kind='automatic' ORDER BY id DESC LIMIT 1").first();
+        const sevenDays = 7 * 24 * 60 * 60 * 1000;
+        const lastTime = latest ? Date.parse(latest.created_at) : NaN;
+        if (Number.isFinite(lastTime) && Date.now() - lastTime < sevenDays) return;
+        const backup = await createBackup(env, 'Copia automática semanal', 'automatic');
+        console.log('Weekly backup saved:', backup.id);
+      } catch (cause) {
+        console.error('Weekly backup failed:', cause);
+      }
+    })());
+  },
   async fetch(request, env) {
     const url = new URL(request.url);
     try {
