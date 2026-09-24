@@ -66,3 +66,25 @@ html[data-theme="light"] .backup-schedule-row{background:#f8f9fc}
   #toast{bottom:calc(70px + env(safe-area-inset-bottom))}
 }
 @media(max-width:360px){.mobile-tab{font-size:8px}.mobile-tab .tab-icon{font-size:17px}.mobile-tabbar{gap:1px;padding-left:4px;padding-right:4px}}
+
+
+/* Vista de pagos en Android: cada registro se lee como una tarjeta, sin desplazamiento lateral */
+@media(max-width:760px){
+  .payments-table-wrap{overflow:visible;margin:0!important}
+  .payments-table-wrap table{min-width:0!important;width:100%;white-space:normal;border-collapse:separate;border-spacing:0}
+  .payments-table-wrap thead{display:none}
+  .payments-table-wrap tbody{display:grid;gap:11px}
+  .payments-table-wrap .payment-record-row{display:block;min-width:0;padding:13px 14px;border:1px solid var(--line);border-radius:14px;background:var(--panel);box-shadow:0 5px 18px #00000012}
+  .payments-table-wrap .payment-record-row:hover{background:var(--panel)}
+  .payments-table-wrap .payment-record-row td{display:flex;align-items:center;gap:10px;min-width:0;padding:6px 0;border:0;white-space:normal;text-align:left;overflow-wrap:anywhere;font-size:11px}
+  .payments-table-wrap .payment-record-row td::before{content:attr(data-label);flex:0 0 86px;color:var(--muted);font-size:10px;font-weight:500}
+  .payments-table-wrap .payment-record-row td:first-child{display:block;padding:0 0 4px;color:var(--text);font-size:14px;font-weight:700}
+  .payments-table-wrap .payment-record-row td:first-child::before{display:block;margin-bottom:4px;font-size:9px;letter-spacing:.6px;text-transform:uppercase}
+  .payments-table-wrap .payment-record-row td:nth-child(3){color:var(--text);font:700 22px/1.2 var(--display)}
+  .payments-table-wrap .payment-record-row td:nth-child(3)::before{font:500 10px var(--font)}
+  .payments-table-wrap .payment-record-row td:last-child{display:flex;flex-wrap:wrap;gap:7px;padding-top:11px;margin-top:5px;border-top:1px solid var(--line)}
+  .payments-table-wrap .payment-record-row td:last-child::before{flex-basis:100%}
+  .payments-table-wrap .payment-record-row .payment-link{white-space:normal;margin:0;min-height:34px;display:inline-flex;align-items:center;padding:5px 8px;border-radius:8px;background:var(--panel2);border:1px solid var(--line);font-size:10px}
+  .payments-table-wrap .payment-record-row .small-action{width:36px;height:36px;margin:0;border-radius:9px}
+}
+@media(max-width:360px){.payments-table-wrap .payment-record-row{padding:12px}.payments-table-wrap .payment-record-row td::before{flex-basis:76px}.payments-table-wrap .payment-record-row td:nth-child(3){font-size:20px}}
