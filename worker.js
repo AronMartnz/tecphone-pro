@@ -146,8 +146,8 @@ function chileMonthKey(value = new Date()) {
 
 async function incomeReport(env, request) {
   const month = new URL(request.url).searchParams.get('month') || 'all';
-  if (month !== 'all' && !/^\\d{4}-(0[1-9]|1[0-2])$/.test(month)) return error('El mes seleccionado no es válido.');
-  const filter = month === 'all' ? '' : ' AND substr(COALESCE(p.paid_at,\'\'),1,7)=?';
+  if (month !== 'all' && !/^[0-9]{4}-(0[1-9]|1[0-2])$/.test(month)) return error('El mes seleccionado no es válido.');
+  const filter = month === 'all' ? '' : " AND substr(COALESCE(p.paid_at,''),1,7)=?";
   const params = month === 'all' ? [] : [month];
   const [summary, rows] = await Promise.all([
     env.DB.prepare(`SELECT COALESCE(sum(p.amount),0) AS total, count(*) AS count FROM payments p WHERE p.status='Pagado'${filter}`).bind(...params).first(),
