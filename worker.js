@@ -190,7 +190,7 @@ async function passwordRecord(password) {
   return {salt:saltHex,hash:await derivePassword(password,saltHex)};
 }
 async function sessionToken(user,secret) {
-  const payload=b64url(encoder.encode(JSON.stringify({id:user.id,version:user.session_version,exp:Date.now()+7*24*60*60*1000})));
+  const payload=b64url(encoder.encode(JSON.stringify({id:user.id,version:user.session_version,exp:Date.now()+30*24*60*60*1000})));
   const key=await crypto.subtle.importKey('raw',encoder.encode(secret),{name:'HMAC',hash:'SHA-256'},false,['sign']);
   return `${payload}.${b64url(await crypto.subtle.sign('HMAC',key,encoder.encode(payload)))}`;
 }
@@ -210,7 +210,7 @@ async function getSessionUser(request,env) {
 }
 function sessionCookie(token,request) {
   const secure=new URL(request.url).protocol==='https:'?' Secure':'';
-  return `tp_session=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=604800${secure}`;
+  return `tp_session=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000${secure}`;
 }
 async function authStatus(request,env) {
   const user=await env.DB.prepare('SELECT id, username, avatar_data_url, session_version, must_change_password FROM app_users WHERE id=1').first();
