@@ -7,11 +7,11 @@
   </defs>
   <rect width="512" height="512" rx="112" fill="url(#bg)"/>
   <g fill="#f7f8fa">
-    <text x="88" y="239" font-family="Arial, Helvetica, sans-serif" font-size="42" font-weight="900" letter-spacing="-1">SERVI</text>
-    <text x="127" y="285" font-family="Arial, Helvetica, sans-serif" font-size="42" font-weight="900" letter-spacing="-1">TEC</text>
-    <path d="M251 143h4v226h-4z"/>
-    <path d="M279 163h135v104h-4v-100H283v96h-4z"/>
-    <path d="M300 211h120v86H300zm4 4v78h112v-78z"/>
-    <path d="M338 300h43v4h-43z"/>
+    <text x="100" y="238" font-family="Arial, Helvetica, sans-serif" font-size="40" font-weight="900" letter-spacing="-1">SERVI</text>
+    <text x="127" y="282" font-family="Arial, Helvetica, sans-serif" font-size="40" font-weight="900" letter-spacing="-1">TEC</text>
+    <path d="M250 186h4v132h-4z"/>
+    <path d="M271 190h130v78h-4v-74h-122v66h-4z"/>
+    <path d="M295 219h112v69H295zm4 4v61h104v-61z"/>
+    <path d="M330 293h42v4h-42z"/>
   </g>
 </svg>
