@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'public/app-icon.png'
+      - 'public/android-launcher-icon.svg'
       - 'public/index.html'
       - 'public/manifest.json'
       - 'public/sw.js'
