@@ -10,8 +10,8 @@
   "theme_color": "#101318",
   "icons": [
     {
-      "src": "/LOGO%20SERVITEC%202.png",
-      "sizes": "500x500",
+      "src": "/app-icon.png",
+      "sizes": "512x512",
       "type": "image/png",
       "purpose": "any maskable"
     }

@@ -1,6 +1,15 @@
 name: Build desktop installers
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - 'public/app-icon.png'
+      - 'public/index.html'
+      - 'public/manifest.json'
+      - 'public/sw.js'
+      - 'src-tauri/**'
+      - '.github/workflows/build-desktop.yml'
   workflow_dispatch:
 
 permissions:
@@ -47,7 +56,7 @@ jobs:
         run: cargo install tauri-cli --version "^2.0.0" --locked
       - name: Generate app icons
         working-directory: src-tauri
-        run: cargo tauri icon "../public/LOGO SERVITEC 2.png" --output icons
+        run: cargo tauri icon "../public/app-icon.png" --output icons
       - name: Build installers
         working-directory: src-tauri
         shell: bash
@@ -70,19 +79,25 @@ jobs:
         with:
           path: dist
           merge-multiple: true
-      - name: Create draft release
+      - name: Publish updated installers to the release
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: 1.0.0
         run: |
+          set -euo pipefail
           mapfile -d '' assets < <(find dist -type f -print0)
           if [ ${#assets[@]} -eq 0 ]; then
             echo "No installer files were downloaded."
             exit 1
           fi
-          gh release create "desktop-v${VERSION}" "${assets[@]}" \
-            --repo "${GITHUB_REPOSITORY}" \
-            --target "${GITHUB_SHA}" \
-            --draft \
-            --title "ServiTec Pro para escritorio ${VERSION}" \
-            --notes "Instaladores para Windows, macOS y Linux. La aplicación utiliza la cuenta y los datos alojados en ServiTec Pro. La firma de código se puede añadir cuando se configuren certificados de distribución."
+          tag="desktop-v${VERSION}"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$tag" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$tag" "${assets[@]}" \
+              --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --draft \
+              --title "ServiTec Pro para escritorio ${VERSION}" \
+              --notes "Instaladores para Windows, macOS y Linux. La aplicación utiliza la cuenta y los datos alojados en ServiTec Pro. La firma de código se puede añadir cuando se configuren certificados de distribución."
+          fi
