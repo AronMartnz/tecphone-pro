@@ -14,3 +14,40 @@
 .backup-kind.automatic{background:#20332b;color:#87dfae}
 
 .backup-schedule{margin-bottom:18px;padding:20px 22px}.backup-schedule .panel-heading{margin-bottom:10px}.backup-schedule .panel-heading h2{margin:0 0 5px;font-size:15px}.backup-schedule .panel-heading p{margin:0;color:var(--muted);font-size:11px;line-height:1.5}.backup-schedule-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.backup-schedule-row{min-width:0;display:flex;align-items:center;gap:10px;padding:11px 12px;border:1px solid var(--line);border-radius:10px;background:var(--panel2)}.backup-schedule-icon{flex:none;width:31px;height:31px;display:grid;place-items:center;border-radius:9px;background:#242334;color:#aaa1ff}.backup-schedule-copy{min-width:0;flex:1;display:flex;flex-direction:column;gap:4px}.backup-schedule-copy b{font-size:11px}.backup-schedule-copy small{color:var(--muted);font-size:10px;overflow-wrap:anywhere}.backup-schedule-tag{padding:4px 7px;border-radius:20px;background:#20332b;color:#87dfae;font-size:9px;white-space:nowrap}@media(max-width:760px){.backup-schedule-list{grid-template-columns:1fr}.backup-schedule{padding:16px}}
+
+/* Apariencia, accesibilidad e instalación de escritorio */
+:root{color-scheme:dark}
+html[data-theme="light"]{color-scheme:light;--bg:#f3f5f9;--sidebar:#fff;--panel:#fff;--panel2:#f7f8fc;--line:#e2e6ee;--text:#202638;--muted:#687187;--purple:#6658d8;--green:#188b68}
+html[data-theme="light"] body{background:var(--bg);color:var(--text)}
+html[data-theme="light"] .topbar{background:#ffffffed;border-color:var(--line)}
+html[data-theme="light"] .breadcrumbs b,html[data-theme="light"] .cell-primary{color:#202638}
+html[data-theme="light"] .workspace,html[data-theme="light"] .icon-button,html[data-theme="light"] .search-box,html[data-theme="light"] .quick-links button,html[data-theme="light"] .small-action,html[data-theme="light"] .button.secondary{background:#fff;color:#3c4354;border-color:#dce1eb}
+html[data-theme="light"] .nav-link{color:#596176}
+html[data-theme="light"] .nav-link:hover,html[data-theme="light"] .profile-button:hover{background:#f1f2f8;color:#292d3c}
+html[data-theme="light"] .nav-link.active{background:#efedff;color:#5c50c3}
+html[data-theme="light"] .plan{background:linear-gradient(135deg,#f1efff,#faf9ff);border-color:#e4e0ff}
+html[data-theme="light"] .plan p,html[data-theme="light"] .workspace small,html[data-theme="light"] .profile small{color:#687187}
+html[data-theme="light"] .recent-row,html[data-theme="light"] .attention-line,html[data-theme="light"] .wide-link,html[data-theme="light"] td,html[data-theme="light"] th{border-color:#e8ebf1}
+html[data-theme="light"] .quick-links button:hover,html[data-theme="light"] tbody tr:hover{background:#f4f5fa}
+html[data-theme="light"] .search-box input,html[data-theme="light"] .form-field input,html[data-theme="light"] .form-field select,html[data-theme="light"] .form-field textarea{background:#fff;color:#202638;border-color:#d6dce7}
+html[data-theme="light"] .form-field,html[data-theme="light"] td{color:#475067}
+html[data-theme="light"] #formDialog,html[data-theme="light"] #installDialog{background:#fff;color:#202638;border-color:#dce1eb;box-shadow:0 22px 80px #29324a24}
+html[data-theme="light"] #formDialog::backdrop,html[data-theme="light"] #installDialog::backdrop{background:#20263866}
+html[data-theme="light"] .auth-gate{background:radial-gradient(ellipse at top,#efedff,#f5f6fa 60%)}
+html[data-theme="light"] .auth-card{background:#fff;border-color:#e2e5ed;box-shadow:0 25px 80px #29324a1c}
+html[data-theme="light"] .auth-card p,html[data-theme="light"] .auth-card label{color:#50586d}
+html[data-theme="light"] .auth-card input{background:#fff;color:#202638;border-color:#d6dce7}
+html[data-theme="light"] .backup-schedule-row{background:#f8f9fc}
+.theme-control{display:flex;align-items:center;gap:6px;height:32px;padding:0 8px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--muted)}
+.theme-control>span{font-size:15px}.theme-control select{max-width:90px;border:0;outline:0;background:transparent;color:var(--text);font-size:11px;cursor:pointer}.theme-control option{background:var(--panel);color:var(--text)}
+.install-button{font-size:16px}
+.install-dialog{width:min(480px,calc(100% - 30px));padding:22px;border:1px solid #353945;border-radius:15px;background:#191c23;color:var(--text);box-shadow:0 22px 80px #0009}
+.install-dialog::backdrop{background:#07090dbb;backdrop-filter:blur(3px)}
+.install-dialog-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:15px;padding-bottom:14px;border-bottom:1px solid var(--line)}
+.install-dialog-heading h2{margin:0;font:700 19px var(--display)}
+.install-intro{margin:16px 0;color:var(--muted);font-size:12px;line-height:1.6}
+.install-steps{display:grid;gap:11px;margin:0;padding-left:24px;color:var(--text);font-size:12px;line-height:1.6}
+.install-steps li{padding-left:3px}.install-close{display:flex;margin:20px 0 0 auto}
+.top-actions{gap:10px}
+.icon-button:focus-visible,.theme-control:focus-within,.button:focus-visible,.nav-link:focus-visible{outline:3px solid #9289ff;outline-offset:2px}
+@media(max-width:760px){.theme-control{padding:0 6px}.theme-control select{max-width:66px}.top-actions{gap:7px}}

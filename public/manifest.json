@@ -8,5 +8,12 @@
   "display": "standalone",
   "background_color": "#101318",
   "theme_color": "#101318",
-  "icons": [{"src": "/LOGO%20SERVITEC%202.png", "sizes": "500x500", "type": "image/png", "purpose": "any maskable"}]
+  "icons": [
+    {
+      "src": "/LOGO%20SERVITEC%202.png",
+      "sizes": "500x500",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
 }
