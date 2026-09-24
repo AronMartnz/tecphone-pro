@@ -6,12 +6,13 @@
     </linearGradient>
   </defs>
   <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+  <!-- Keep the complete mark well inside Android's adaptive-icon safe zone. -->
   <g fill="#f7f8fa">
-    <text x="100" y="238" font-family="Arial, Helvetica, sans-serif" font-size="40" font-weight="900" letter-spacing="-1">SERVI</text>
-    <text x="127" y="282" font-family="Arial, Helvetica, sans-serif" font-size="40" font-weight="900" letter-spacing="-1">TEC</text>
-    <path d="M250 186h4v132h-4z"/>
-    <path d="M271 190h130v78h-4v-74h-122v66h-4z"/>
-    <path fill-rule="evenodd" d="M295 219h112v69H295zm4 4v61h104v-61z"/>
-    <path d="M330 293h42v4h-42z"/>
+    <text x="132" y="238" font-family="Arial, Helvetica, sans-serif" font-size="34" font-weight="900" letter-spacing="-0.8">SERVI</text>
+    <text x="156" y="278" font-family="Arial, Helvetica, sans-serif" font-size="34" font-weight="900" letter-spacing="-0.8">TEC</text>
+    <path d="M263 184h4v128h-4z"/>
+    <path d="M282 192h97v7h-90v58h-7z"/>
+    <path fill-rule="evenodd" d="M299 218h91v72h-91zm6 6v60h79v-60z"/>
+    <path d="M326 297h39v6h-39z"/>
   </g>
 </svg>
