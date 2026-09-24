@@ -1,6 +1,15 @@
 name: Build Android APK
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - 'public/app-icon.png'
+      - 'public/index.html'
+      - 'public/manifest.json'
+      - 'public/sw.js'
+      - 'src-tauri/**'
+      - '.github/workflows/build-android.yml'
   workflow_dispatch:
 
 permissions:
@@ -41,7 +50,7 @@ jobs:
 
       - name: Generate app icons
         working-directory: src-tauri
-        run: cargo tauri icon "../public/LOGO SERVITEC 2.png" --output icons
+        run: cargo tauri icon "../public/app-icon.png" --output icons
 
       - name: Initialize Android project
         working-directory: src-tauri
