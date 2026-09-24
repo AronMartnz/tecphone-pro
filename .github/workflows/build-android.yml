@@ -54,7 +54,7 @@ jobs:
 
       - name: Generate app icons
         working-directory: src-tauri
-        run: cargo tauri icon "../public/app-icon.png" --output icons
+        run: cargo tauri icon "../public/android-launcher-icon.svg" --output icons
 
       - name: Build debug-signed APK
         working-directory: src-tauri
