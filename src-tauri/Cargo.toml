@@ -5,6 +5,10 @@ description = "ServiTec Pro"
 authors = ["ServiTec Pro"]
 edition = "2021"
 
+[lib]
+name = "servitec_pro_desktop"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
