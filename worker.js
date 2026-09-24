@@ -75,8 +75,27 @@ async function handleWebhook(request, env) {
   return new Response(null, { status: 200 });
 }
 
+async function ensureProjectPayment(env, project) {
+  const marker = `servitec-project:${project.id}`;
+  const description = `Proyecto: ${project.name}`;
+  const amount = Math.max(0, Number(project.budget) || 0);
+  await env.DB.prepare(`INSERT INTO payments (client_id,description,amount,method,status,external_reference)
+    SELECT ?, ?, ?, 'Transferencia', 'Pendiente', ?
+    WHERE NOT EXISTS (SELECT 1 FROM payments WHERE external_reference=?)`)
+    .bind(project.client_id || null, description, amount, marker, marker).run();
+  await env.DB.prepare(`UPDATE payments SET client_id=?,description=?,amount=?
+    WHERE external_reference=? AND status='Pendiente' AND provider=''`)
+    .bind(project.client_id || null, description, amount, marker).run();
+}
+
+async function ensureProjectPayments(env) {
+  const result = await env.DB.prepare('SELECT id,name,client_id,budget FROM projects ORDER BY id').all();
+  for (const project of result.results || []) await ensureProjectPayment(env, project);
+}
+
 async function handleCollection(request, env, table, schema, id) {
   if (!id && request.method === 'GET') {
+    if (table === 'payments') await ensureProjectPayments(env);
     const q = new URL(request.url).searchParams.get('q')?.trim();
     const joins = ['jobs','projects'].includes(table) ? ' LEFT JOIN clients ON clients.id='+table+'.client_id'
       : table === 'payments' ? ' LEFT JOIN clients ON clients.id=payments.client_id LEFT JOIN jobs ON jobs.id=payments.job_id' : '';
@@ -97,6 +116,7 @@ async function handleCollection(request, env, table, schema, id) {
     const values = fields.map(field => body[field] ?? null);
     const result = await env.DB.prepare(`INSERT INTO ${table} (${fields.join(',')}) VALUES (${fields.map(() => '?').join(',')})`).bind(...values).run();
     const record = await env.DB.prepare(`SELECT * FROM ${table} WHERE id=?`).bind(result.meta.last_row_id).first();
+    if (table === 'projects') await ensureProjectPayment(env, record);
     return json(record, 201);
   }
 
@@ -107,7 +127,9 @@ async function handleCollection(request, env, table, schema, id) {
     if (!fields.length) return error('No hay cambios para guardar.');
     const result = await env.DB.prepare(`UPDATE ${table} SET ${fields.map(field => `${field}=?`).join(',')} WHERE id=?`).bind(...fields.map(field => body[field] ?? null), id).run();
     if (!result.meta.changes) return error('Registro no encontrado.', 404);
-    return json(await env.DB.prepare(`SELECT * FROM ${table} WHERE id=?`).bind(id).first());
+    const record = await env.DB.prepare(`SELECT * FROM ${table} WHERE id=?`).bind(id).first();
+    if (table === 'projects') await ensureProjectPayment(env, record);
+    return json(record);
   }
 
   if (id && request.method === 'DELETE') {
