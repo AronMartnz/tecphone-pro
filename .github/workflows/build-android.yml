@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'public/app-icon.png'
+      - 'public/android-launcher-icon.png'
       - 'public/android-launcher-icon.svg'
       - 'public/index.html'
       - 'public/manifest.json'
@@ -55,7 +56,7 @@ jobs:
 
       - name: Generate app icons
         working-directory: src-tauri
-        run: cargo tauri icon "../public/android-launcher-icon.svg" --output icons
+        run: cargo tauri icon "../public/android-launcher-icon.png" --output icons
 
       - name: Build debug-signed APK
         working-directory: src-tauri
