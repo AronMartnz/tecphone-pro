@@ -48,13 +48,13 @@ jobs:
       - name: Install Tauri command line
         run: cargo install tauri-cli --version "^2.0.0" --locked
 
-      - name: Generate app icons
-        working-directory: src-tauri
-        run: cargo tauri icon "../public/app-icon.png" --output icons
-
       - name: Initialize Android project
         working-directory: src-tauri
         run: cargo tauri android init --ci
+
+      - name: Generate app icons
+        working-directory: src-tauri
+        run: cargo tauri icon "../public/app-icon.png" --output icons
 
       - name: Build debug-signed APK
         working-directory: src-tauri
