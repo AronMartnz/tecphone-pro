@@ -1,0 +1,70 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build Android test APK
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Download project
+        uses: actions/checkout@v4
+
+      - name: Install Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android build tools
+        run: sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;27.0.12077973"
+
+      - name: Install Linux build libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential curl wget file libxdo-dev libssl-dev librsvg2-dev patchelf libwebkit2gtk-4.1-dev
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Tauri command line
+        run: cargo install tauri-cli --version "^2.0.0" --locked
+
+      - name: Initialize Android project
+        working-directory: src-tauri
+        run: cargo tauri android init --ci
+
+      - name: Build debug-signed APK
+        working-directory: src-tauri
+        run: cargo tauri android build --apk --debug
+
+      - name: Prepare APK
+        shell: bash
+        run: |
+          apk="$(find src-tauri/gen/android/app/build/outputs/apk -type f -name '*.apk' | head -n 1)"
+          if [ -z "$apk" ]; then
+            echo "No APK was produced."
+            exit 1
+          fi
+          cp "$apk" "$RUNNER_TEMP/ServiTec.Pro_1.0.0_android-test.apk"
+
+      - name: Save APK as a workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: servitec-pro-android-test
+          path: ${{ runner.temp }}/ServiTec.Pro_1.0.0_android-test.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Add APK to the published download release
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload desktop-v1.0.0 "$RUNNER_TEMP/ServiTec.Pro_1.0.0_android-test.apk" --repo "$GITHUB_REPOSITORY" --clobber
