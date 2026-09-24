@@ -81,7 +81,7 @@ async function handleCollection(request, env, table, schema, id) {
     const joins = ['jobs','projects'].includes(table) ? ' LEFT JOIN clients ON clients.id='+table+'.client_id'
       : table === 'payments' ? ' LEFT JOIN clients ON clients.id=payments.client_id LEFT JOIN jobs ON jobs.id=payments.job_id' : '';
     const extra = ['jobs','projects'].includes(table) ? ', clients.name AS client_name'
-      : table === 'payments' ? ', clients.name AS client_name, jobs.title AS job_title' : '';
+      : table === 'payments' ? ', clients.name AS client_name, clients.phone AS client_phone, jobs.title AS job_title' : '';
     const where = q ? ` WHERE ${schema.searchable.map(field => `CAST(${table}.${field} AS TEXT) LIKE ?`).join(' OR ')}` : '';
     const values = q ? schema.searchable.map(() => `%${q}%`) : [];
     const rows = await env.DB.prepare(`SELECT ${table}.*${extra} FROM ${table}${joins}${where} ORDER BY ${table}.id DESC`).bind(...values).all();
