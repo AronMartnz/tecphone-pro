@@ -54,7 +54,7 @@ function safeEqual(a, b) {
   const x = Buffer.from(String(a)); const y = Buffer.from(String(b));
   return x.length === y.length && crypto.timingSafeEqual(x, y);
 }
-function cookieOptions(req) { return { httpOnly: true, sameSite: 'strict', secure: req.secure || req.get('x-forwarded-proto') === 'https', path: '/', maxAge: 7 * 24 * 60 * 60 * 1000 }; }
+function cookieOptions(req) { return { httpOnly: true, sameSite: 'strict', secure: req.secure || req.get('x-forwarded-proto') === 'https', path: '/', maxAge: 30 * 24 * 60 * 60 * 1000 }; }
 async function passwordHash(password, salt = crypto.randomBytes(16).toString('hex')) {
   const hash = await new Promise((resolve, reject) => crypto.pbkdf2(password, Buffer.from(salt, 'hex'), 210000, 32, 'sha256', (err, result) => err ? reject(err) : resolve(result.toString('hex'))));
   return { salt, hash };
