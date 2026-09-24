@@ -5,25 +5,23 @@ function addMercadoPagoButtons() {
   if (!table) return;
   table.querySelectorAll('tr').forEach(row => {
     const id = row.querySelector('.edit-record')?.dataset.id;
-        const payment = records.find(record => record.id === Number(id));
-        if (payment?.status === 'Pagado' && payment.client_phone) {
-          const phone = String(payment.client_phone).replace(/\D/g, '');
-          const whatsappPhone = phone.startsWith('56') ? phone : '56' + phone.replace(/^0/, '');
-          const name = payment.client_name || 'cliente';
-          const message = 'Hola, ' + name + '. ¡Muchas gracias por confiar en ServiTec Pro! Si quedaste conforme con el servicio, nos ayudaría mucho que nos recomendaras por WhatsApp. ¡Gracias!';
-          const thanks = document.createElement('a');
-          thanks.href = 'https://wa.me/' + whatsappPhone + '?text=' + encodeURIComponent(message);
-          thanks.target = '_blank';
-          thanks.rel = 'noopener noreferrer';
-          thanks.className = 'payment-link wa-thanks';
-          thanks.title = 'Abrir WhatsApp con un mensaje de agradecimiento listo';
-          thanks.textContent = 'Agradecer por WhatsApp';
-          row.querySelector('.row-actions')?.prepend(thanks);
-        }
-        if (row.querySelector('.mp-checkout, .payment-link, .mp-refresh, .wa-thanks')) return;
-    const id = row.querySelector('.edit-record')?.dataset.id;
     if (!id || !row.cells[0]?.textContent.trim()) return;
     const payment = records.find(record => record.id === Number(id));
+    if (payment?.status === 'Pagado' && payment.client_phone && !row.querySelector('.wa-thanks')) {
+      const phone = String(payment.client_phone).replace(/\D/g, '');
+      const whatsappPhone = phone.startsWith('56') ? phone : '56' + phone.replace(/^0/, '');
+      const name = payment.client_name || 'cliente';
+      const message = 'Hola, ' + name + '. ¡Muchas gracias por confiar en ServiTec Pro! Si quedaste conforme con el servicio, nos ayudaría mucho que nos recomendaras por WhatsApp. ¡Gracias!';
+      const thanks = document.createElement('a');
+      thanks.href = 'https://wa.me/' + whatsappPhone + '?text=' + encodeURIComponent(message);
+      thanks.target = '_blank';
+      thanks.rel = 'noopener noreferrer';
+      thanks.className = 'payment-link wa-thanks';
+      thanks.title = 'Abrir WhatsApp con un mensaje de agradecimiento listo';
+      thanks.textContent = 'Agradecer por WhatsApp';
+      row.querySelector('.row-actions')?.prepend(thanks);
+    }
+    if (row.querySelector('.mp-checkout, .payment-link, .mp-refresh')) return;
     if (payment?.checkout_url) {
       const link = document.createElement('a');
       link.href = payment.checkout_url;
