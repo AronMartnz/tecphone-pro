@@ -51,3 +51,18 @@ html[data-theme="light"] .backup-schedule-row{background:#f8f9fc}
 .top-actions{gap:10px}
 .icon-button:focus-visible,.theme-control:focus-within,.button:focus-visible,.nav-link:focus-visible{outline:3px solid #9289ff;outline-offset:2px}
 @media(max-width:760px){.theme-control{padding:0 6px}.theme-control select{max-width:66px}.top-actions{gap:7px}}
+
+
+/* Navegación compacta y segura para Android */
+.mobile-tabbar{display:none}
+@media(max-width:760px){
+  .topbar{padding-top:env(safe-area-inset-top);min-height:calc(55px + env(safe-area-inset-top))}
+  .page-content{padding-bottom:calc(92px + env(safe-area-inset-bottom))}
+  .mobile-tabbar{position:fixed;z-index:8;left:0;right:0;bottom:0;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:3px;padding:7px 7px calc(7px + env(safe-area-inset-bottom));border-top:1px solid var(--line);background:color-mix(in srgb,var(--sidebar) 94%,transparent);backdrop-filter:blur(18px);box-shadow:0 -8px 24px #0002}
+  .mobile-tab{min-width:0;min-height:48px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;border:0;border-radius:10px;background:transparent;color:var(--muted);text-decoration:none;font-size:9px;font-weight:600;white-space:nowrap}
+  .mobile-tab .tab-icon{font-size:18px;line-height:1;color:currentColor}
+  .mobile-tab.active{color:#aaa1ff;background:#28253a}
+  .mobile-tab:active{transform:scale(.97)}
+  #toast{bottom:calc(70px + env(safe-area-inset-bottom))}
+}
+@media(max-width:360px){.mobile-tab{font-size:8px}.mobile-tab .tab-icon{font-size:17px}.mobile-tabbar{gap:1px;padding-left:4px;padding-right:4px}}
