@@ -396,7 +396,7 @@ export default {
         if(!authenticatedUser)return error((env.APP_SESSION_SECRET||'').length<32?'Configura APP_SESSION_SECRET en los secretos de Cloudflare.':'Inicia sesión para continuar.',(env.APP_SESSION_SECRET||'').length<32?503:401);
         if(authenticatedUser.must_change_password&&url.pathname!=='/api/auth/profile')return error('Cambia la contraseña temporal antes de continuar.',403);
       }
-      const downloadMatch=url.pathname.match(/^\\/api\\/downloads\\/(windows|macos|linux)$/);
+      const downloadMatch=url.pathname.match(/^\/api\/downloads\/(windows|macos|linux)$/);
       if(downloadMatch&&request.method==='GET'){
         const downloads={
           windows:{key:'servitec-pro-Windows (1).zip',filename:'ServiTec.Pro_Windows.zip'},
