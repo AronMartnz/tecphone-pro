@@ -396,6 +396,25 @@ export default {
         if(!authenticatedUser)return error((env.APP_SESSION_SECRET||'').length<32?'Configura APP_SESSION_SECRET en los secretos de Cloudflare.':'Inicia sesión para continuar.',(env.APP_SESSION_SECRET||'').length<32?503:401);
         if(authenticatedUser.must_change_password&&url.pathname!=='/api/auth/profile')return error('Cambia la contraseña temporal antes de continuar.',403);
       }
+      const downloadMatch=url.pathname.match(/^\\/api\\/downloads\\/(windows|macos|linux)$/);
+      if(downloadMatch&&request.method==='GET'){
+        const downloads={
+          windows:{key:'servitec-pro-Windows (1).zip',filename:'ServiTec.Pro_Windows.zip'},
+          macos:{key:'servitec-pro-macOS.zip',filename:'ServiTec.Pro_macOS.zip'},
+          linux:{key:'servitec-pro-Linux (1).zip',filename:'ServiTec.Pro_Linux.zip'}
+        };
+        if(!env.DOWNLOADS)return error('El almacenamiento de descargas no está configurado.',503);
+        const item=downloads[downloadMatch[1]];
+        const object=await env.DOWNLOADS.get(item.key);
+        if(!object)return error('El paquete solicitado no está disponible.',404);
+        return new Response(object.body,{headers:{
+          'Content-Type':'application/zip',
+          'Content-Disposition':`attachment; filename="${item.filename}"`,
+          'Content-Length':String(object.size),
+          'Cache-Control':'private, no-store',
+          'X-Content-Type-Options':'nosniff'
+        }});
+      }
       if(url.pathname==='/api/auth/profile'&&request.method==='GET')return json({username:authenticatedUser.username,avatar_data_url:authenticatedUser.avatar_data_url,must_change_password:Boolean(authenticatedUser.must_change_password)});
       if(url.pathname==='/api/auth/profile'&&request.method==='PUT')return await profileUpdate(request,env,authenticatedUser);
       if(url.pathname==='/api/backups'&&request.method==='GET')return await listBackups(env);
