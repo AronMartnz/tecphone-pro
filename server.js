@@ -1,3 +1,4 @@
+const {attemptSql,attemptArgs,securityHeaders}=require('./auth-policy.cjs');
 const { reconcile } = require('./payment-policy.cjs');
 const { reviewPayment, recoverPreference } = require('./payment-review.cjs');
 const express = require('express');
@@ -35,7 +36,7 @@ const paymentColumns = new Set(db.prepare('PRAGMA table_info(payments)').all().m
 for (const [column, sqlType] of Object.entries({ provider: "TEXT DEFAULT ''", provider_preference_id: "TEXT DEFAULT ''", provider_payment_id: "TEXT DEFAULT ''", checkout_url: "TEXT DEFAULT ''", external_reference: "TEXT DEFAULT ''" })) {
   if (!paymentColumns.has(column)) db.exec(`ALTER TABLE payments ADD COLUMN ${column} ${sqlType}`);
 }
-if (!db.prepare('SELECT count(*) AS n FROM clients').get().n) {
+if (process.env.SERVITEC_DEMO_MODE==='true' && !db.prepare('SELECT count(*) AS n FROM clients').get().n) {
   const seed = db.transaction(() => {
     const c = db.prepare('INSERT INTO clients (name,phone,email,address) VALUES (?,?,?,?)').run('Cliente de ejemplo', '+56 9 1234 5678', 'cliente@ejemplo.cl', 'Santiago');
     db.prepare('INSERT INTO jobs (title,client_id,type,status,priority,description,amount,due_date) VALUES (?,?,?,?,?,?,?,?)').run('Diagnóstico notebook', c.lastInsertRowid, 'Técnico', 'En progreso', 'Alta', 'Revisión y mantenimiento preventivo.', 35000, new Date(Date.now()+86400000*2).toISOString().slice(0,10));
@@ -44,7 +45,9 @@ if (!db.prepare('SELECT count(*) AS n FROM clients').get().n) {
     db.prepare('INSERT INTO payments (client_id,description,amount,method,status) VALUES (?,?,?,?,?)').run(c.lastInsertRowid, 'Abono mantenimiento', 20000, 'Transferencia', 'Pagado');
   }); seed();
 }
-app.use(express.json({ limit: '600kb' }));
+if(process.env.APP_TRUST_PROXY)app.set('trust proxy',process.env.APP_TRUST_PROXY.split(',').map(value=>value.trim()));
+app.use((req,res,next)=>{res.set(securityHeaders);if(req.path.startsWith('/api/'))res.set('Cache-Control','no-store');next();});
+app.use(express.json({ limit: '1mb' }));
 app.use(express.static(path.join(__dirname, 'public')));
 const publicBaseUrl = (process.env.PUBLIC_BASE_URL || '').replace(/\/$/, '');
 const mpAccessToken = process.env.MERCADOPAGO_ACCESS_TOKEN || '';
@@ -57,13 +60,13 @@ function safeEqual(a, b) {
   const x = Buffer.from(String(a)); const y = Buffer.from(String(b));
   return x.length === y.length && crypto.timingSafeEqual(x, y);
 }
-function cookieOptions(req) { return { httpOnly: true, sameSite: 'strict', secure: req.secure || req.get('x-forwarded-proto') === 'https', path: '/', maxAge: 30 * 24 * 60 * 60 * 1000 }; }
+function cookieOptions(req) { return { httpOnly: true, sameSite: 'strict', secure: req.secure, path: '/', maxAge: 30 * 24 * 60 * 60 * 1000 }; }
 async function passwordHash(password, salt = crypto.randomBytes(16).toString('hex')) {
   const hash = await new Promise((resolve, reject) => crypto.pbkdf2(password, Buffer.from(salt, 'hex'), 210000, 32, 'sha256', (err, result) => err ? reject(err) : resolve(result.toString('hex'))));
   return { salt, hash };
 }
 function createSession(user) {
-  const payload = Buffer.from(JSON.stringify({id:user.id, version:user.session_version, exp:Date.now()+7*24*60*60*1000})).toString('base64url');
+  const payload = Buffer.from(JSON.stringify({id:user.id, version:user.session_version, exp:Date.now()+30*24*60*60*1000})).toString('base64url');
   const signature = crypto.createHmac('sha256', appSessionSecret).update(payload).digest('base64url');
   return `${payload}.${signature}`;
 }
@@ -76,7 +79,7 @@ function sessionUser(req) {
     const received = Buffer.from(signature, 'base64url');
     if (received.length !== expected.length || !crypto.timingSafeEqual(received, expected)) return null;
     const session = JSON.parse(Buffer.from(payload, 'base64url').toString());
-    if (session.exp < Date.now()) return null;
+    if (session.id!==1 || !Number.isSafeInteger(session.version) || !Number.isFinite(session.exp) || session.exp < Date.now()) return null;
     const user = db.prepare('SELECT id, username, avatar_data_url, session_version, must_change_password FROM app_users WHERE id=?').get(session.id);
     return user && user.session_version === session.version ? user : null;
   } catch { return null; }
@@ -84,10 +87,10 @@ function sessionUser(req) {
 function sendSession(req, res, user) { res.cookie('tp_session', createSession(user), cookieOptions(req)); }
 function loginAttemptKey(req) { return crypto.createHmac('sha256',appSessionSecret).update(req.ip||'unknown').digest('hex'); }
 function loginIsBlocked(key) { const row=db.prepare('SELECT locked_until FROM auth_attempts WHERE key=?').get(key); return Boolean(row&&row.locked_until>Date.now()); }
-function recordLoginFailure(key) {
-  const now=Date.now(),row=db.prepare('SELECT window_started_at,attempts FROM auth_attempts WHERE key=?').get(key);
-  if(!row||now-row.window_started_at>15*60*1000) db.prepare(`INSERT INTO auth_attempts (key,window_started_at,attempts,locked_until) VALUES (?,?,1,0) ON CONFLICT(key) DO UPDATE SET window_started_at=excluded.window_started_at,attempts=1,locked_until=0`).run(key,now);
-  else {const attempts=row.attempts+1;db.prepare('UPDATE auth_attempts SET attempts=?,locked_until=? WHERE key=?').run(attempts,attempts>=5?now+15*60*1000:0,key);}
+function reserveLoginAttempt(key) {
+  if(loginIsBlocked(key))return false;
+  db.prepare(attemptSql).run(...attemptArgs(key,Date.now()));
+  return db.prepare('SELECT attempts FROM auth_attempts WHERE key=?').get(key).attempts<=5;
 }
 
 app.get('/api/auth/status', (req,res) => {
@@ -99,6 +102,7 @@ app.post('/api/auth/setup', async (req,res) => {
   if (!appSetupKey || appSessionSecret.length < 32) return res.status(503).json({error:'Configura APP_SETUP_KEY y APP_SESSION_SECRET en .env antes de crear la cuenta.'});
   if (db.prepare('SELECT id FROM app_users LIMIT 1').get()) return res.status(409).json({error:'La cuenta inicial ya fue creada. Inicia sesión.'});
   const {setupKey,username,password}=req.body||{};
+  if(!reserveLoginAttempt('setup:'+loginAttemptKey(req)))return res.status(429).json({error:'Demasiados intentos de instalación. Espera 15 minutos.'});
   if (!safeEqual(setupKey||'',appSetupKey)) return res.status(401).json({error:'Clave de instalación incorrecta.'});
   if (!usernameIsValid(username)) return res.status(400).json({error:'El nombre de usuario debe tener 3–30 caracteres: letras, números, punto, guion o guion bajo.'});
   if (typeof password!=='string'||password.length<8||password.length>200) return res.status(400).json({error:'La contraseña debe tener entre 8 y 200 caracteres.'});
@@ -111,15 +115,15 @@ app.post('/api/auth/setup', async (req,res) => {
 });
 app.post('/api/auth/login', async (req,res) => {
   if (appSessionSecret.length < 32) return res.status(503).json({error:'APP_SESSION_SECRET no está configurado correctamente.'});
-  const attemptKey=loginAttemptKey(req); if(loginIsBlocked(attemptKey))return res.status(429).json({error:'Demasiados intentos. Espera 15 minutos e inténtalo de nuevo.'});
-  const {username,password}=req.body||{}; const user=db.prepare('SELECT * FROM app_users WHERE id=1').get();
-  if (!user || typeof username!=='string' || typeof password!=='string' || username.toLowerCase()!==user.username.toLowerCase()) {recordLoginFailure(attemptKey);return res.status(401).json({error:'Usuario o contraseña incorrectos.'});}
+  const attemptKey=loginAttemptKey(req); if(!reserveLoginAttempt(attemptKey))return res.status(429).json({error:'Demasiados intentos. Espera 15 minutos e inténtalo de nuevo.'});
+  const {username,password}=req.body||{}; if(typeof password!=='string'||password.length>200||typeof username!=='string'||username.length>30)return res.status(400).json({error:'Los datos de acceso no son válidos.'}); const user=db.prepare('SELECT * FROM app_users WHERE id=1').get();
+  if (!user || typeof username!=='string' || typeof password!=='string' || username.toLowerCase()!==user.username.toLowerCase()) {return res.status(401).json({error:'Usuario o contraseña incorrectos.'});}
   const credentials=await passwordHash(password,user.password_salt);
-  if (!safeEqual(credentials.hash,user.password_hash)) {recordLoginFailure(attemptKey);return res.status(401).json({error:'Usuario o contraseña incorrectos.'});}
+  if (!safeEqual(credentials.hash,user.password_hash)) {return res.status(401).json({error:'Usuario o contraseña incorrectos.'});}
   db.prepare('DELETE FROM auth_attempts WHERE key=?').run(attemptKey);
   sendSession(req,res,user); res.set('Cache-Control','no-store').json({ok:true});
 });
-app.post('/api/auth/logout', (req,res)=>{res.clearCookie('tp_session',{httpOnly:true,sameSite:'strict',secure:req.secure||req.get('x-forwarded-proto')==='https',path:'/'});res.json({ok:true});});
+app.post('/api/auth/logout', (req,res)=>{const user=sessionUser(req);if(user)db.prepare('UPDATE app_users SET session_version=session_version+1 WHERE id=? AND session_version=?').run(user.id,user.session_version);res.clearCookie('tp_session',{httpOnly:true,sameSite:'strict',secure:req.secure,path:'/'});res.json({ok:true});});
 app.get('/api/capabilities', (req,res)=>res.set('Cache-Control','no-store').json({income:true,backups:false,downloads:false,paymentRefresh:true,projectPayments:false}));
 
 app.use('/api', (req,res,next) => {
@@ -135,7 +139,8 @@ app.put('/api/auth/profile',async(req,res)=>{
   const {username,currentPassword,newPassword,avatarDataUrl}=req.body||{};
   if (!usernameIsValid(username)) return res.status(400).json({error:'El nombre de usuario debe tener 3–30 caracteres: letras, números, punto, guion o guion bajo.'});
   const user=db.prepare('SELECT * FROM app_users WHERE id=1').get();
-  const current=await passwordHash(typeof currentPassword==='string'?currentPassword:'',user.password_salt);
+  if(typeof currentPassword!=='string'||currentPassword.length>200)return res.status(400).json({error:'La contraseña actual no es válida.'});
+  const current=await passwordHash(currentPassword,user.password_salt);
   if (!safeEqual(current.hash,user.password_hash)) return res.status(401).json({error:'La contraseña actual no es correcta.'});
   if (newPassword && (typeof newPassword!=='string'||newPassword.length<8||newPassword.length>200)) return res.status(400).json({error:'La nueva contraseña debe tener entre 8 y 200 caracteres.'});
   if (avatarDataUrl && (typeof avatarDataUrl!=='string'||avatarDataUrl.length>350000||!/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+=*$/.test(avatarDataUrl))) return res.status(400).json({error:'La foto debe ser JPEG, PNG o WebP y no superar el tamaño permitido.'});

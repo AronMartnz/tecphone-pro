@@ -10,10 +10,12 @@ on:
       - 'public/sw.js'
       - 'src-tauri/**'
       - '.github/workflows/build-desktop.yml'
+  pull_request:
+    paths: ['src-tauri/**', 'package.json', 'package-lock.json', '.github/workflows/build-desktop.yml']
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
@@ -52,15 +54,24 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
-      - name: Install Tauri command line
-        run: cargo install tauri-cli --version "^2.0.0" --locked
+      - name: Install Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install locked tools
+        run: npm ci
+      - name: Generate Rust dependency lock
+        run: cargo generate-lockfile --manifest-path src-tauri/Cargo.toml
       - name: Generate app icons
-        working-directory: src-tauri
-        run: cargo tauri icon "../public/app-icon.png" --output icons
+        run: npm exec tauri -- icon public/app-icon.png --output src-tauri/icons
       - name: Build installers
-        working-directory: src-tauri
         shell: bash
-        run: cargo tauri build ${{ matrix.target && format('--target {0}', matrix.target) || '' }} --bundles ${{ matrix.bundles }}
+        run: npm exec tauri -- build --ci ${{ matrix.target && format('--target {0}', matrix.target) || '' }} --bundles ${{ matrix.bundles }}
+      - name: Save Rust lock for reproducibility
+        uses: actions/upload-artifact@v4
+        with:
+          name: cargo-lock-${{ matrix.name }}
+          path: src-tauri/Cargo.lock
       - name: Save installer files
         uses: actions/upload-artifact@v4
         with:
@@ -70,6 +81,9 @@ jobs:
           retention-days: 14
 
   draft-release:
+    if: github.event_name != 'pull_request'
+    permissions:
+      contents: write
     name: Prepare download release
     needs: build
     runs-on: ubuntu-latest
@@ -78,11 +92,12 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           path: dist
+          pattern: servitec-pro-*
           merge-multiple: true
       - name: Publish updated installers to the release
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: 1.0.3
+          VERSION: 1.0.4
         run: |
           set -euo pipefail
           mapfile -d '' assets < <(find dist -type f -print0)

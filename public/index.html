@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#101318"><meta name="description" content="ServiTec Pro: gestiona clientes, trabajos, proyectos, inventario y pagos en un solo lugar.">
-  <script>try{const t=localStorage.getItem("servitec-theme")||"system";const dark=t==="dark"||(t==="system"&&matchMedia("(prefers-color-scheme: dark)").matches);document.documentElement.dataset.theme=dark?"dark":"light";document.documentElement.dataset.themeChoice=t}catch{document.documentElement.dataset.theme="dark";document.documentElement.dataset.themeChoice="system"}</script>
-  <link rel="manifest" href="/manifest.json"><link rel="icon" href="/app-icon.png" type="image/png"><link rel="apple-touch-icon" href="/app-icon.png"><link rel="stylesheet" href="/styles.css?v=23">
+  <script src="/theme-init.js?v=24"></script>
+  <link rel="manifest" href="/manifest.json"><link rel="icon" href="/app-icon.png" type="image/png"><link rel="apple-touch-icon" href="/app-icon.png"><link rel="stylesheet" href="/styles.css?v=24">
   <title>ServiTec Pro · Gestión de trabajos</title>
 </head>
 <body>
@@ -43,8 +43,8 @@
   <div id="authGate" class="auth-gate" aria-live="polite"><section class="auth-card"><a class="brand auth-brand" href="#"><img class="brand-logo" src="/app-icon.png" alt=""><span class="brand-name">ServiTec <b>Pro</b></span></a><div id="authBody"><div class="auth-spinner">Comprobando tu sesión…</div></div></section></div>
   <dialog id="profileDialog"><form id="profileForm"><div class="modal-heading"><div><div class="eyebrow">CUENTA</div><h2>Mi perfil</h2></div><button type="button" class="icon-button" id="closeProfile" aria-label="Cerrar">✕</button></div><div class="form-fields"><label class="form-field full">Nombre de usuario<input name="username" id="profileUsername" minlength="3" maxlength="30" pattern="[A-Za-z0-9_.-]+" required></label><label class="form-field full">Foto de perfil<input name="avatar" id="profileAvatar" type="file" accept="image/png,image/jpeg,image/webp"><button class="text-button photo-remove" id="removeProfilePhoto" type="button">Quitar foto actual</button></label><label class="form-field full">Contraseña actual<input name="currentPassword" type="password" autocomplete="current-password" required></label><label class="form-field">Nueva contraseña <small>(opcional)</small><input name="newPassword" type="password" autocomplete="new-password" minlength="8"></label><label class="form-field">Confirmar contraseña<input name="confirmPassword" type="password" autocomplete="new-password"></label></div><div class="modal-actions profile-actions"><button class="button secondary" type="button" id="logoutButton">Cerrar sesión</button><button class="button primary" type="submit">Guardar perfil <span>→</span></button></div><p class="auth-note">La contraseña debe tener al menos 8 caracteres. La foto se ajusta en este dispositivo antes de guardarse.</p></form></dialog>
   <dialog id="installDialog" class="install-dialog"><div class="install-dialog-heading"><div><div class="eyebrow">APLICACIÓN DE ESCRITORIO</div><h2>Instalar ServiTec Pro</h2></div><button class="icon-button" type="button" id="closeInstallDialog" aria-label="Cerrar">✕</button></div><p id="installIntro" class="install-intro"></p><ol id="installSteps" class="install-steps"></ol><button class="button secondary install-close" type="button" id="installDone">Entendido</button></dialog>
-  <script src="/auth.js?v=23" defer></script>
+  <script src="/auth.js?v=24" defer></script>
   <dialog id="formDialog"><form id="recordForm" method="dialog"><div class="modal-heading"><div><div class="eyebrow" id="formEyebrow">NUEVO REGISTRO</div><h2 id="formTitle">Crear registro</h2></div><button type="button" class="icon-button" id="closeDialog" aria-label="Cerrar">✕</button></div><div id="formFields" class="form-fields"></div><div class="modal-actions"><button class="button secondary" type="button" id="cancelForm">Cancelar</button><button class="button primary" type="submit">Guardar registro <span>→</span></button></div></form></dialog>
-  <script src="/app.js?v=23" defer></script><script src="/payments.js?v=23" defer></script>
+  <script src="/app.js?v=24" defer></script><script src="/payments.js?v=24" defer></script>
 </body>
 </html>

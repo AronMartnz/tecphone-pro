@@ -8,3 +8,6 @@ data/*.db
 data/*.db-shm
 data/*.db-wal
 npm-debug.log*
+
+dist/
+pnpm-lock.yaml

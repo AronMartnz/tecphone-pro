@@ -1,0 +1,1 @@
+try{const t=localStorage.getItem("servitec-theme")||"system";const dark=t==="dark"||(t==="system"&&matchMedia("(prefers-color-scheme: dark)").matches);document.documentElement.dataset.theme=dark?"dark":"light";document.documentElement.dataset.themeChoice=t}catch{document.documentElement.dataset.theme="dark";document.documentElement.dataset.themeChoice="system"}

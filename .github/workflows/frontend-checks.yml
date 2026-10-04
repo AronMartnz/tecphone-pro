@@ -27,9 +27,14 @@ jobs:
           node --check validation.cjs
           node --check payment-policy.cjs
           node --check payment-review.cjs
+          node --check auth-policy.cjs
+          node --check backup-contract.cjs
       - name: Test frontend regressions
         run: node --test tests/frontend.test.cjs
       - name: Install locked API dependencies
         run: npm ci
       - name: Test Node and Worker API contracts
-        run: node --test tests/api-contract.test.cjs tests/payment-list.test.cjs tests/payment-integrity.test.cjs tests/payment-review.test.cjs
+        run: node --test tests/api-contract.test.cjs tests/payment-list.test.cjs tests/payment-integrity.test.cjs tests/payment-review.test.cjs tests/release-safety.test.cjs
+
+      - name: Compile Worker with pinned Wrangler
+        run: npm run build:worker

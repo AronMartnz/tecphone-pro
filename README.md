@@ -16,11 +16,11 @@ npm start
 
 Abre [http://localhost:3000](http://localhost:3000). Para elegir otro puerto, configura la variable `PORT`. En desarrollo puedes usar `npm run dev`.
 
-La aplicación crea automáticamente la base de datos y registros de ejemplo en el primer inicio. Esos registros se pueden editar o borrar desde la interfaz.
+La aplicación crea automáticamente una base de datos vacía. Para una demostración aislada, SERVITEC_DEMO_MODE=true habilita datos ficticios; no lo uses en producción.
 
 ### Inicio de sesión y perfil
 
-La cuenta local predeterminada es **Aron** y requiere cambiar la contraseña temporal al entrar por primera vez. Después puedes abrir **Mi perfil** para cambiar el nombre de usuario, la contraseña o la foto. La foto se reduce en el navegador; cambiar credenciales cierra las sesiones anteriores. Para una base nueva sin cuenta, configura `APP_SETUP_KEY` y `APP_SESSION_SECRET` en `.env` (local) o como secretos del Worker (Cloudflare); la primera pantalla permitirá crear un único usuario. Conserva `APP_SESSION_SECRET`; la clave de instalación solo se usa al registrar una cuenta nueva.
+Para una base nueva sin cuenta, configura `APP_SETUP_KEY` y `APP_SESSION_SECRET` en `.env` (local) o como secretos del Worker (Cloudflare); la primera pantalla permitirá crear un único usuario. Conserva `APP_SESSION_SECRET`; la clave de instalación solo se usa al registrar una cuenta nueva.
 
 ## Links de pago de Mercado Pago
 
@@ -85,7 +85,7 @@ La caché de la PWA permite mostrar la carcasa de la app sin conexión; las oper
 
 Las altas y ediciones usan el mismo contrato de validación en Node y Cloudflare. Los importes en CLP, cantidades y porcentajes deben ser números enteros no negativos; el avance está limitado a 100. Se validan fechas reales, estados permitidos, longitudes de texto y referencias existentes. Los campos desconocidos se rechazan. Para quitar un cliente o una orden asociada, envía `null` en `client_id` o `job_id`. Esta versión no migra ni elimina datos históricos.
 
-Los pagos vinculados a Mercado Pago conservan el estado, método y fecha informados por el proveedor: esos campos son de solo lectura en el formulario y no se pueden cambiar manualmente por la API. La descripción y las asociaciones siguen siendo editables. Los otros problemas de integridad de cobros detectados en la auditoría requieren un lote posterior.
+Los pagos vinculados a Mercado Pago conservan el estado, método y fecha informados por el proveedor: esos campos son de solo lectura en el formulario y no se pueden cambiar manualmente por la API. La descripción y las asociaciones siguen siendo editables. El importe queda bloqueado al generar el enlace; la revisión de intentos está disponible desde Pagos.
 
 Node y Cloudflare incluyen el informe de ingresos por mes, el resumen mensual y consulta/revisión de Mercado Pago. Cloudflare incluye además copias de seguridad, descargas privadas y creación de pagos de proyectos. `/api/capabilities` describe qué funciones existen en cada instalación; la interfaz local oculta copias y descargas. Una ruta API desconocida devuelve 404 JSON, no una página HTML.
 
@@ -105,3 +105,7 @@ Pruebas adicionales: `node --test tests/payment-integrity.test.cjs`. Usan respue
 En Pagos, pulsa **Revisar cobro** para ver los intentos que Mercado Pago devuelve para la referencia, incluidos importes y reembolsos. **Consultar estado** está disponible también para pagos confirmados o reembolsados, tanto en Node como en Worker. La consulta nunca crea cobros.
 
 Si la creación del enlace quedó sin confirmar, busca en Mercado Pago el identificador de la preferencia existente e introdúcelo en **Verificar y recuperar enlace**. El servidor comprueba referencia, moneda CLP, suma de ítems e importe, y recupera únicamente el enlace HTTPS verificado. Una preferencia ajena, inaccesible o incompatible no libera la reserva. La recuperación no altera el estado financiero ni el importe. Si no encuentras una preferencia, el pago sigue reservado y requiere investigación; no se ofrece un botón para desbloquear a ciegas.
+
+## Publicación y recuperación
+
+Consulta DEPLOYMENT.md. Cerrar sesión revoca todas las sesiones de la cuenta única; los intentos de acceso e instalación tienen un límite atómico. Las copias se validan antes de aceptarse y pueden exportarse/importarse como JSON. El respaldo completo de D1 se guarda aparte para recuperar también la cuenta.

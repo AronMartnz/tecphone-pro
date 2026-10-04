@@ -1,3 +1,6 @@
+import authPolicy from './auth-policy.cjs';
+const {attemptSql,attemptArgs,securityHeaders}=authPolicy;
+import backupContract from './backup-contract.cjs';
 import paymentPolicy from './payment-policy.cjs';
 import paymentReview from './payment-review.cjs';
 const { reviewPayment, recoverPreference } = paymentReview;
@@ -88,19 +91,6 @@ async function handleWebhook(request, env) {
   return new Response(null, { status: 200 });
 }
 
-async function ensureProjectPayment(env, project) {
-  const marker = `servitec-project:${project.id}`;
-  const description = `Proyecto: ${project.name}`;
-  const amount = Math.max(0, Number(project.budget) || 0);
-  await env.DB.prepare(`INSERT INTO payments (client_id,description,amount,method,status,external_reference)
-    SELECT ?, ?, ?, 'Transferencia', 'Pendiente', ?
-    WHERE NOT EXISTS (SELECT 1 FROM payments WHERE external_reference=?)`)
-    .bind(project.client_id || null, description, amount, marker, marker).run();
-  await env.DB.prepare(`UPDATE payments SET client_id=?,description=?,amount=?
-    WHERE external_reference=? AND status='Pendiente' AND provider=''`)
-    .bind(project.client_id || null, description, amount, marker).run();
-}
-
 async function handleCollection(request, env, table, schema, id) {
   if (!id && request.method === 'GET') {
     const q = new URL(request.url).searchParams.get('q')?.trim();
@@ -122,9 +112,9 @@ async function handleCollection(request, env, table, schema, id) {
     for (const reference of checked.references) if (!await env.DB.prepare(`SELECT id FROM ${reference.table} WHERE id=?`).bind(reference.id).first()) return error(`La asociación ${reference.field} no existe.`);
     const fields = Object.keys(checked.data);
     const values = fields.map(field => checked.data[field]);
-    const result = await env.DB.prepare(`INSERT INTO ${table} (${fields.join(',')}) VALUES (${fields.map(() => '?').join(',')})`).bind(...values).run();
+    const insert=env.DB.prepare(`INSERT INTO ${table} (${fields.join(',')}) VALUES (${fields.map(() => '?').join(',')})`).bind(...values);
+    const result = table==='projects' ? (await env.DB.batch([insert,env.DB.prepare("INSERT INTO payments(client_id,description,amount,method,status,external_reference) SELECT client_id,'Proyecto: '||name,budget,'Transferencia','Pendiente','servitec-project:'||id FROM projects WHERE id=last_insert_rowid()")]))[0] : await insert.run();
     const record = await env.DB.prepare(`SELECT * FROM ${table} WHERE id=?`).bind(result.meta.last_row_id).first();
-    if (table === 'projects') await ensureProjectPayment(env, record);
     return json(record, 201);
   }
 
@@ -138,10 +128,10 @@ async function handleCollection(request, env, table, schema, id) {
     for (const reference of checked.references) if (!await env.DB.prepare(`SELECT id FROM ${reference.table} WHERE id=?`).bind(reference.id).first()) return error(`La asociación ${reference.field} no existe.`);
     const fields = Object.keys(checked.data);
     if (!fields.length) return json(previous);
-    const result = await env.DB.prepare(`UPDATE ${table} SET ${fields.map(field => `${field}=?`).join(',')} WHERE id=?${table === 'payments' && fields.some(field => ['amount','status','method','paid_at'].includes(field)) ? " AND provider='' AND checkout_url='' AND provider_preference_id=''" : ''}`).bind(...fields.map(field => checked.data[field]), id).run();
+    const update=env.DB.prepare(`UPDATE ${table} SET ${fields.map(field => `${field}=?`).join(',')} WHERE id=?${table === 'payments' && fields.some(field => ['amount','status','method','paid_at'].includes(field)) ? " AND provider='' AND checkout_url='' AND provider_preference_id=''" : ''}`).bind(...fields.map(field => checked.data[field]), id);
+    const result = table==='projects' ? (await env.DB.batch([update,env.DB.prepare("UPDATE payments SET client_id=(SELECT client_id FROM projects WHERE id=?),description='Proyecto: '||(SELECT name FROM projects WHERE id=?),amount=(SELECT budget FROM projects WHERE id=?) WHERE external_reference=? AND status='Pendiente' AND provider='' AND checkout_url='' AND provider_preference_id=''").bind(id,id,id,'servitec-project:'+id)]))[0] : await update.run();
     if (!result.meta.changes) return error('El registro cambió durante la edición. Vuelve a consultar.', 409);
     const record = await env.DB.prepare(`SELECT * FROM ${table} WHERE id=?`).bind(id).first();
-    if (table === 'projects') await ensureProjectPayment(env, record);
     return json(record);
   }
 
@@ -220,7 +210,7 @@ async function getSessionUser(request,env) {
     const key=await crypto.subtle.importKey('raw',encoder.encode(secret),{name:'HMAC',hash:'SHA-256'},false,['verify']);
     if(!await crypto.subtle.verify('HMAC',key,fromB64url(signature),encoder.encode(payload)))return null;
     const data=JSON.parse(new TextDecoder().decode(fromB64url(payload)));
-    if(data.exp<Date.now())return null;
+    if(data.id!==1||!Number.isSafeInteger(data.version)||!Number.isFinite(data.exp)||data.exp<Date.now())return null;
     const user=await env.DB.prepare('SELECT id, username, avatar_data_url, session_version, must_change_password FROM app_users WHERE id=?').bind(data.id).first();
     return user&&user.session_version===data.version?user:null;
   } catch { return null; }
@@ -238,6 +228,9 @@ async function authSetup(request,env) {
   if(!env.APP_SETUP_KEY||(env.APP_SESSION_SECRET||'').length<32)return error('Configura los secretos APP_SETUP_KEY y APP_SESSION_SECRET en Cloudflare antes de crear la cuenta.',503);
   if(await env.DB.prepare('SELECT id FROM app_users LIMIT 1').first())return error('La cuenta inicial ya fue creada. Inicia sesión.',409);
   let body;try{body=await request.json();}catch{return error('El cuerpo debe ser JSON válido.');}
+  const setupAttempt=await reserveAuthAttempt(request,env,'setup');
+  if(!setupAttempt)return error('Demasiados intentos de instalación. Espera 15 minutos.',429);
+  if(!body||typeof body!=='object')return error('Los datos de instalación no son válidos.');
   if(!equalText(body.setupKey||'',env.APP_SETUP_KEY))return error('Clave de instalación incorrecta.',401);
   if(!validUsername(body.username))return error('El nombre de usuario debe tener 3–30 caracteres: letras, números, punto, guion o guion bajo.');
   if(typeof body.password!=='string'||body.password.length<8||body.password.length>200)return error('La contraseña debe tener entre 8 y 200 caracteres.');
@@ -248,22 +241,25 @@ async function authSetup(request,env) {
     return new Response(JSON.stringify({ok:true}),{status:201,headers:{'Content-Type':'application/json','Cache-Control':'no-store','Set-Cookie':sessionCookie(await sessionToken(user,env.APP_SESSION_SECRET),request)}});
   } catch {return error('No se pudo crear la cuenta inicial.',409);}
 }
+async function reserveAuthAttempt(request,env,prefix='login') {
+  const key=await crypto.subtle.importKey('raw',encoder.encode(env.APP_SESSION_SECRET),{name:'HMAC',hash:'SHA-256'},false,['sign']);
+  const attemptKey=prefix+':'+bytesToHex(await crypto.subtle.sign('HMAC',key,encoder.encode(request.headers.get('cf-connecting-ip')||'unknown')));
+  const now=Date.now(),previous=await env.DB.prepare('SELECT locked_until FROM auth_attempts WHERE key=?').bind(attemptKey).first();
+  if(previous?.locked_until>now)return null;
+  await env.DB.prepare(attemptSql).bind(...attemptArgs(attemptKey,now)).run();
+  const current=await env.DB.prepare('SELECT attempts FROM auth_attempts WHERE key=?').bind(attemptKey).first();
+  return current.attempts<=5?attemptKey:null;
+}
 async function authLogin(request,env) {
   if((env.APP_SESSION_SECRET||'').length<32)return error('APP_SESSION_SECRET no está configurado correctamente.',503);
-  const sessionKey=await crypto.subtle.importKey('raw',encoder.encode(env.APP_SESSION_SECRET),{name:'HMAC',hash:'SHA-256'},false,['sign']);
-  const ip=request.headers.get('cf-connecting-ip')||'unknown';
-  const attemptKey=bytesToHex(await crypto.subtle.sign('HMAC',sessionKey,encoder.encode(ip)));
-  const now=Date.now(),attempt=await env.DB.prepare('SELECT window_started_at, attempts, locked_until FROM auth_attempts WHERE key=?').bind(attemptKey).first();
-  if(attempt&&attempt.locked_until>now)return error('Demasiados intentos. Espera 15 minutos e inténtalo de nuevo.',429);
-  async function failedAttempt(){
-    if(!attempt||now-attempt.window_started_at>15*60*1000)await env.DB.prepare(`INSERT INTO auth_attempts (key,window_started_at,attempts,locked_until) VALUES (?,?,1,0) ON CONFLICT(key) DO UPDATE SET window_started_at=excluded.window_started_at,attempts=1,locked_until=0`).bind(attemptKey,now).run();
-    else {const attempts=attempt.attempts+1;await env.DB.prepare('UPDATE auth_attempts SET attempts=?,locked_until=? WHERE key=?').bind(attempts,attempts>=5?now+15*60*1000:0,attemptKey).run();}
-  }
+  const attemptKey=await reserveAuthAttempt(request,env);
+  if(!attemptKey)return error('Demasiados intentos. Espera 15 minutos e inténtalo de nuevo.',429);
   let body;try{body=await request.json();}catch{return error('El cuerpo debe ser JSON válido.');}
+  if(!body||typeof body!=='object'||typeof body.password!=='string'||body.password.length>200||typeof body.username!=='string'||body.username.length>30)return error('Los datos de acceso no son válidos.');
   const user=await env.DB.prepare('SELECT * FROM app_users WHERE id=1').first();
-  if(!user||typeof body.username!=='string'||typeof body.password!=='string'||body.username.toLowerCase()!==user.username.toLowerCase()){await failedAttempt();return error('Usuario o contraseña incorrectos.',401);}
+  if(!user||typeof body.username!=='string'||typeof body.password!=='string'||body.username.toLowerCase()!==user.username.toLowerCase()){return error('Usuario o contraseña incorrectos.',401);}
   const hash=await derivePassword(body.password,user.password_salt);
-  if(!equalText(hash,user.password_hash)){await failedAttempt();return error('Usuario o contraseña incorrectos.',401);}
+  if(!equalText(hash,user.password_hash)){return error('Usuario o contraseña incorrectos.',401);}
   await env.DB.prepare('DELETE FROM auth_attempts WHERE key=?').bind(attemptKey).run();
   return new Response(JSON.stringify({ok:true}),{headers:{'Content-Type':'application/json','Cache-Control':'no-store','Set-Cookie':sessionCookie(await sessionToken(user,env.APP_SESSION_SECRET),request)}});
 }
@@ -271,7 +267,7 @@ async function profileUpdate(request,env,user) {
   let body;try{body=await request.json();}catch{return error('El cuerpo debe ser JSON válido.');}
   if(!validUsername(body.username))return error('El nombre de usuario debe tener 3–30 caracteres: letras, números, punto, guion o guion bajo.');
   const current=await env.DB.prepare('SELECT * FROM app_users WHERE id=1').first();
-  if(typeof body.currentPassword!=='string'||!equalText(await derivePassword(body.currentPassword,current.password_salt),current.password_hash))return error('La contraseña actual no es correcta.',401);
+  if(typeof body.currentPassword!=='string'||body.currentPassword.length>200||!equalText(await derivePassword(body.currentPassword,current.password_salt),current.password_hash))return error('La contraseña actual no es correcta.',401);
   if(body.newPassword&&(typeof body.newPassword!=='string'||body.newPassword.length<8||body.newPassword.length>200))return error('La nueva contraseña debe tener entre 8 y 200 caracteres.');
   if(current.must_change_password&&!body.newPassword)return error('Debes elegir una contraseña nueva para completar el primer acceso.');
   if(body.avatarDataUrl&&(typeof body.avatarDataUrl!=='string'||body.avatarDataUrl.length>350000||!/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+=*$/.test(body.avatarDataUrl)))return error('La foto debe ser JPEG, PNG o WebP y no superar el tamaño permitido.');
@@ -286,15 +282,7 @@ async function profileUpdate(request,env,user) {
 }
 
 
-const backupSchemas = {
-  clients: ['id','name','phone','email','address','notes','created_at'],
-  jobs: ['id','title','client_id','type','status','priority','description','amount','due_date','created_at'],
-  projects: ['id','name','client_id','status','progress','budget','notes','created_at'],
-  inventory: ['id','name','sku','quantity','min_quantity','unit_cost','created_at'],
-  payments: ['id','job_id','client_id','description','amount','method','status','paid_at','provider','provider_preference_id','provider_payment_id','checkout_url','external_reference','created_at']
-};
-const backupOrder = ['clients','jobs','projects','inventory','payments'];
-const MAX_BACKUP_BYTES = 850000;
+const {schemas:backupSchemas,order:backupOrder,valid:validBackupData,snapshotSql}=backupContract;
 async function ensureBackupsTable(env) {
   await env.DB.prepare(`CREATE TABLE IF NOT EXISTS app_backups (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -306,15 +294,10 @@ async function ensureBackupsTable(env) {
   )`).run();
 }
 async function captureAppData(env) {
-  const entries = await Promise.all(backupOrder.map(async table => {
-    const rows = await env.DB.prepare(`SELECT ${backupSchemas[table].join(',')} FROM ${table} ORDER BY id`).all();
-    return [table, rows.results || []];
-  }));
-  const data = Object.fromEntries(entries);
-  const counts = Object.fromEntries(backupOrder.map(table => [table, data[table].length]));
-  const snapshot = JSON.stringify({version:1,tables:data});
-  if (new TextEncoder().encode(snapshot).byteLength > MAX_BACKUP_BYTES) throw new Error('El respaldo supera el tamaño admitido por la app. No se cambió ningún dato.');
-  return {snapshot,counts,data};
+  const row=await env.DB.prepare(snapshotSql).first();
+  const snapshot=row.snapshot,data=JSON.parse(snapshot).tables;
+  if(!validBackupData(JSON.parse(snapshot))){const cause=new Error('El respaldo no es restaurable: revisa datos, máximo 2.500 registros y 850.000 bytes. No se cambió ningún dato.');cause.status=413;throw cause;}
+  return {snapshot,data,counts:Object.fromEntries(backupOrder.map(table=>[table,data[table].length]))};
 }
 async function listBackups(env) {
   await ensureBackupsTable(env);
@@ -329,20 +312,6 @@ async function createBackup(env, label='Copia manual', kind='manual') {
   const saved = await env.DB.prepare('SELECT id,label,kind,created_at,counts_json,length(snapshot_json) AS size_bytes FROM app_backups WHERE id=?').bind(result.meta.last_row_id).first();
   return {id:saved.id,label:saved.label,kind:saved.kind,created_at:saved.created_at,counts:JSON.parse(saved.counts_json),size_bytes:saved.size_bytes};
 }
-function validBackupData(snapshot) {
-  if (!snapshot || snapshot.version!==1 || !snapshot.tables) return false;
-  let total=0;
-  for (const table of backupOrder) {
-    const rows=snapshot.tables[table];
-    if (!Array.isArray(rows)) return false;
-    total+=rows.length;
-    if(total>2500)return false;
-    for(const row of rows) {
-      if(!row || typeof row!=='object' || Array.isArray(row) || Object.keys(row).some(key=>!backupSchemas[table].includes(key)) || !Number.isSafeInteger(Number(row.id)) || Number(row.id)<1) return false;
-    }
-  }
-  return true;
-}
 async function restoreBackup(env, backupId) {
   await ensureBackupsTable(env);
   const selected=await env.DB.prepare('SELECT id,label,snapshot_json FROM app_backups WHERE id=?').bind(backupId).first();
@@ -356,7 +325,7 @@ async function restoreBackup(env, backupId) {
   const timestamp=new Date().toISOString();
   const safetyLabel=`Seguridad antes de restaurar · ${selected.label} · ${timestamp.slice(0,16).replace('T',' ')}`;
   const statements=[
-    env.DB.prepare('INSERT INTO app_backups (label,kind,counts_json,snapshot_json,created_at) VALUES (?,?,?,?,?)').bind(safetyLabel,'safety',JSON.stringify(current.counts),current.snapshot,timestamp),
+    env.DB.prepare("INSERT INTO app_backups (label,kind,counts_json,snapshot_json,created_at) SELECT CASE WHEN snapshot=? THEN ? ELSE NULL END,'safety',?,snapshot,? FROM ("+snapshotSql+")").bind(current.snapshot,safetyLabel,JSON.stringify(current.counts),timestamp),
     env.DB.prepare('DELETE FROM payments'),
     env.DB.prepare('DELETE FROM jobs'),
     env.DB.prepare('DELETE FROM projects'),
@@ -366,22 +335,28 @@ async function restoreBackup(env, backupId) {
   for(const table of backupOrder) {
     const rows=target.tables[table];
     const fields=backupSchemas[table];
-    for(let i=0;i<rows.length;i+=5) {
-      const group=rows.slice(i,i+5);
-      const tuples=group.map(()=>`(${fields.map(()=>'?').join(',')})`).join(',');
-      statements.push(env.DB.prepare(`INSERT INTO ${table} (${fields.join(',')}) VALUES ${tuples}`).bind(...group.flatMap(row=>fields.map(field=>row[field]??null))));
-    }
+    if(rows.length) statements.push(env.DB.prepare(`INSERT INTO ${table} (${fields.join(',')}) SELECT ${fields.map(field=>"json_extract(value,'$."+field+"')").join(',')} FROM json_each(?)`).bind(JSON.stringify(rows)));
   }
+  // Restored provider states may be historical: never count them as confirmed without reconciliation.
+  statements.push(env.DB.prepare("UPDATE payments SET status='Revisión requerida',paid_at='' WHERE provider='Mercado Pago'"));
+
   try {
     await env.DB.batch(statements);
-    return json({ok:true,restoredId:selected.id,safetyLabel,message:'Se restauró el punto elegido. El estado anterior quedó guardado en Copias de seguridad.'});
+    return json({ok:true,restoredId:selected.id,safetyLabel,message:'Se restauró el punto elegido. Se conservó el estado anterior. Los pagos de Mercado Pago requieren nueva conciliación.'});
   } catch (cause) {
     console.error('Backup restore failed:',cause);
     return error('No se pudo completar la restauración. La base de datos mantuvo su estado anterior.',409);
   }
 }
 
-export default {
+const appWorker = {
+  async fetch(request,env,ctx) {
+    let response;
+    if(['POST','PUT','PATCH'].includes(request.method) && (await request.clone().arrayBuffer()).byteLength>1000000)response=error('La solicitud supera el tamaño permitido.',413);
+    else response=await appWorker.handleRequest(request,env,ctx);
+    const headers=new Headers(response.headers);for(const [name,value]of Object.entries(securityHeaders))headers.set(name,value);
+    return new Response(response.body,{status:response.status,statusText:response.statusText,headers});
+  },
   async scheduled(controller, env, ctx) {
     ctx.waitUntil((async () => {
       try {
@@ -397,16 +372,20 @@ export default {
       }
     })());
   },
-  async fetch(request, env) {
+  async handleRequest(request, env) {
     const url = new URL(request.url);
     try {
       if (url.pathname === '/api/health' && request.method === 'GET') return json({ ok: true });
-      if (url.pathname === '/api/capabilities' && request.method === 'GET') return json({income:true,backups:true,downloads:true,paymentRefresh:true,projectPayments:true});
+      if (url.pathname === '/api/capabilities' && request.method === 'GET') return json({income:true,backups:true,downloads:Boolean(env.DOWNLOADS),paymentRefresh:true,projectPayments:true});
       if (url.pathname === '/api/payments/webhook' && request.method === 'POST') return await handleWebhook(request, env);
       if (url.pathname === '/api/auth/status' && request.method === 'GET') return await authStatus(request,env);
       if (url.pathname === '/api/auth/setup' && request.method === 'POST') return await authSetup(request,env);
       if (url.pathname === '/api/auth/login' && request.method === 'POST') return await authLogin(request,env);
-      if (url.pathname === '/api/auth/logout' && request.method === 'POST') return new Response(JSON.stringify({ok:true}),{headers:{'Content-Type':'application/json','Set-Cookie':'tp_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0'}});
+      if (url.pathname === '/api/auth/logout' && request.method === 'POST') {
+        const user=await getSessionUser(request,env);
+        if(user)await env.DB.prepare('UPDATE app_users SET session_version=session_version+1 WHERE id=? AND session_version=?').bind(user.id,user.session_version).run();
+        return new Response(JSON.stringify({ok:true}),{headers:{'Content-Type':'application/json','Cache-Control':'no-store','Set-Cookie':'tp_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0'+(url.protocol==='https:'?'; Secure':'')}});
+      }
       const publicAuthRoutes=['/api/auth/status','/api/auth/setup','/api/auth/login','/api/auth/logout'];
       let authenticatedUser=null;
       if(url.pathname.startsWith('/api/')&&!publicAuthRoutes.includes(url.pathname)) {
@@ -435,6 +414,21 @@ export default {
       }
       if(url.pathname==='/api/auth/profile'&&request.method==='GET')return json({username:authenticatedUser.username,avatar_data_url:authenticatedUser.avatar_data_url,must_change_password:Boolean(authenticatedUser.must_change_password)});
       if(url.pathname==='/api/auth/profile'&&request.method==='PUT')return await profileUpdate(request,env,authenticatedUser);
+      const exportMatch=url.pathname.match(/^\/api\/backups\/(\d+)\/export$/);
+      if(exportMatch&&request.method==='GET'){
+        await ensureBackupsTable(env);const backup=await env.DB.prepare('SELECT snapshot_json FROM app_backups WHERE id=?').bind(Number(exportMatch[1])).first();
+        if(!backup)return error('Copia no encontrada.',404);
+        let data;try{data=JSON.parse(backup.snapshot_json);}catch{return error('Copia dañada.',409);}
+        if(!validBackupData(data))return error('La copia no es restaurable.',409);
+        return new Response(backup.snapshot_json,{headers:{'Content-Type':'application/json','Content-Disposition':'attachment; filename="ServiTec-respaldo-'+exportMatch[1]+'.json"','Cache-Control':'no-store'}});
+      }
+      if(url.pathname==='/api/backups/import'&&request.method==='POST'){
+        let data;try{data=await request.json();}catch{return error('El archivo debe contener JSON válido.');}
+        if(!validBackupData(data))return error('La copia no es válida o supera los límites seguros.',409);
+        await ensureBackupsTable(env);const counts=Object.fromEntries(backupOrder.map(table=>[table,data.tables[table].length]));
+        const result=await env.DB.prepare("INSERT INTO app_backups(label,kind,counts_json,snapshot_json) VALUES (?,'imported',?,?)").bind('Copia importada',JSON.stringify(counts),JSON.stringify(data)).run();
+        return json({id:result.meta.last_row_id,message:'Copia importada y verificada. Puedes restaurarla desde la lista.'},201);
+      }
       if(url.pathname==='/api/backups'&&request.method==='GET')return await listBackups(env);
       if(url.pathname==='/api/backups'&&request.method==='POST')return json(await createBackup(env),201);
       const restoreMatch=url.pathname.match(/^\/api\/backups\/(\d+)\/restore$/);
@@ -466,6 +460,7 @@ export default {
       return env.ASSETS.fetch(request);
     } catch (cause) {
       console.error('TecPhone Pro Worker error:', cause);
+      if(cause.status)return error(cause.message,cause.status);
       return error('No se pudo completar la solicitud.', 500);
     }
   }
@@ -495,3 +490,5 @@ async function applyProviderDecision(env, local, decision) {
     .bind(decision.status, decision.id, decision.paidAt, local.id, local.amount, local.provider_payment_id, local.status, local.external_reference).run();
   return !!result.meta.changes;
 }
+
+export default appWorker;

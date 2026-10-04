@@ -39,6 +39,7 @@ async function workerFixture() {
   const cookie = 'tp_session=' + payload + '.' + createHmac('sha256', secret).update(payload).digest('base64url');
   const env = { DB, APP_SESSION_SECRET: secret, ASSETS: { fetch: async () => new Response('<!doctype html>') } };
   return {
+    db,
     env,
     setPaymentFields(id, fields) { const keys = Object.keys(fields); db.prepare('UPDATE payments SET ' + keys.map(key => key + '=?').join(',') + ' WHERE id=?').run(...Object.values(fields), id); },
     resetQueryCount() { DB.queryCount = 0; },
@@ -62,6 +63,7 @@ async function nodeFixture(options = {}) {
   if (fs.existsSync(path.join(root, 'validation.cjs'))) fs.copyFileSync(path.join(root, 'validation.cjs'), path.join(dir, 'validation.cjs'));
   if (fs.existsSync(path.join(root, 'payment-policy.cjs'))) fs.copyFileSync(path.join(root, 'payment-policy.cjs'), path.join(dir, 'payment-policy.cjs'));
   if (fs.existsSync(path.join(root, 'payment-review.cjs'))) fs.copyFileSync(path.join(root, 'payment-review.cjs'), path.join(dir, 'payment-review.cjs'));
+  if (fs.existsSync(path.join(root, 'auth-policy.cjs'))) fs.copyFileSync(path.join(root, 'auth-policy.cjs'), path.join(dir, 'auth-policy.cjs'));
   fs.cpSync(path.join(root, 'public'), path.join(dir, 'public'), { recursive: true });
   const port = 32000 + Math.floor(Math.random() * 2000);
   if (options.mockProviderCode) fs.writeFileSync(path.join(dir, 'mock-provider.cjs'), options.mockProviderCode);
