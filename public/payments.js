@@ -30,7 +30,7 @@ function addMercadoPagoButtons() {
       link.className = 'payment-link';
       link.textContent = 'Abrir pago';
       row.querySelector('.row-actions')?.prepend(link);
-      if (payment.status !== 'Pagado' && payment.status !== 'Reembolsado') {
+      if (capabilities.paymentRefresh && payment.status !== 'Pagado' && payment.status !== 'Reembolsado') {
         const refresh = document.createElement('button');
         refresh.className = 'small-action mp-refresh';
         refresh.dataset.id = id;

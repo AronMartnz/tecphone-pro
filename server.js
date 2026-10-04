@@ -2,6 +2,7 @@ const express = require('express');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
+const { validateWrite, chileMonthKey } = require('./validation.cjs');
 
 const envFile = path.join(__dirname, '.env');
 if (fs.existsSync(envFile)) for (const line of fs.readFileSync(envFile, 'utf8').split(/\r?\n/)) {
@@ -117,6 +118,7 @@ app.post('/api/auth/login', async (req,res) => {
   sendSession(req,res,user); res.set('Cache-Control','no-store').json({ok:true});
 });
 app.post('/api/auth/logout', (req,res)=>{res.clearCookie('tp_session',{httpOnly:true,sameSite:'strict',secure:req.secure||req.get('x-forwarded-proto')==='https',path:'/'});res.json({ok:true});});
+app.get('/api/capabilities', (req,res)=>res.set('Cache-Control','no-store').json({income:true,backups:false,downloads:false,paymentRefresh:false,projectPayments:false}));
 
 app.use('/api', (req,res,next) => {
   if (['/health','/payments/webhook','/auth/status','/auth/login','/auth/setup','/auth/logout'].includes(req.path)) return next();
@@ -233,16 +235,22 @@ for (const [table, schema] of Object.entries(resources)) {
     res.json(db.prepare(`SELECT ${table}.*${extras} FROM ${table}${joins} ${where} ORDER BY ${table}.id DESC`).all(q ? {q:`%${q}%`} : {}));
   });
   app.post(`/api/${table}`, (req,res) => {
-    for(const field of schema.required) if(req.body[field] === undefined || String(req.body[field]).trim()==='') return res.status(400).json({error:`El campo ${field} es obligatorio.`});
-    const fields = schema.fields.filter(f => req.body[f] !== undefined);
-    if(!fields.length) return res.status(400).json({error:'No hay datos para guardar.'});
-    const result = db.prepare(`INSERT INTO ${table} (${fields.join(',')}) VALUES (${fields.map(f=>`@${f}`).join(',')})`).run(Object.fromEntries(fields.map(f=>[f,req.body[f] ?? null])));
+    const checked = validateWrite(table, req.body);
+    if (checked.error) return res.status(checked.status || 400).json({error:checked.error});
+    for (const reference of checked.references) if (!db.prepare(`SELECT id FROM ${reference.table} WHERE id=?`).get(reference.id)) return res.status(400).json({error:`La asociación ${reference.field} no existe.`});
+    const fields = Object.keys(checked.data);
+    const result = db.prepare(`INSERT INTO ${table} (${fields.join(',')}) VALUES (${fields.map(f=>`@${f}`).join(',')})`).run(checked.data);
     res.status(201).json(db.prepare(`SELECT * FROM ${table} WHERE id=?`).get(result.lastInsertRowid));
   });
   app.put(`/api/${table}/:id`, (req,res) => {
-    const fields = schema.fields.filter(f => req.body[f] !== undefined);
-    if(!fields.length) return res.status(400).json({error:'No hay cambios para guardar.'});
-    const result = db.prepare(`UPDATE ${table} SET ${fields.map(f=>`${f}=@${f}`).join(',')} WHERE id=@id`).run({...Object.fromEntries(fields.map(f=>[f,req.body[f] ?? null])),id:req.params.id});
+    const previous = db.prepare(`SELECT * FROM ${table} WHERE id=?`).get(req.params.id);
+    if (!previous) return res.status(404).json({error:'Registro no encontrado.'});
+    const checked = validateWrite(table, req.body, previous);
+    if (checked.error) return res.status(checked.status || 400).json({error:checked.error});
+    for (const reference of checked.references) if (!db.prepare(`SELECT id FROM ${reference.table} WHERE id=?`).get(reference.id)) return res.status(400).json({error:`La asociación ${reference.field} no existe.`});
+    const fields = Object.keys(checked.data);
+    if (!fields.length) return res.json(previous);
+    const result = db.prepare(`UPDATE ${table} SET ${fields.map(f=>`${f}=@${f}`).join(',')} WHERE id=@id`).run({...checked.data,id:req.params.id});
     if(!result.changes) return res.status(404).json({error:'Registro no encontrado.'});
     res.json(db.prepare(`SELECT * FROM ${table} WHERE id=?`).get(req.params.id));
   });
@@ -256,11 +264,21 @@ app.get('/api/dashboard', (req,res) => res.json({
   openJobs: db.prepare("SELECT count(*) n FROM jobs WHERE status NOT IN ('Completado','Cancelado')").get().n,
   activeProjects: db.prepare("SELECT count(*) n FROM projects WHERE status='Activo'").get().n,
   lowStock: db.prepare('SELECT count(*) n FROM inventory WHERE quantity <= min_quantity').get().n,
-  income: db.prepare("SELECT COALESCE(sum(amount),0) n FROM payments WHERE status='Pagado'").get().n,
+  income: db.prepare("SELECT COALESCE(sum(amount),0) n FROM payments WHERE status='Pagado' AND substr(COALESCE(paid_at,''),1,7)=?").get(chileMonthKey()).n,
   pendingPayments: db.prepare("SELECT COALESCE(sum(amount),0) n FROM payments WHERE status='Pendiente'").get().n,
   recentJobs: db.prepare('SELECT jobs.*, clients.name client_name FROM jobs LEFT JOIN clients ON clients.id=jobs.client_id ORDER BY jobs.id DESC LIMIT 5').all()
 }));
 app.get('/api/health', (req,res)=>res.json({ok:true}));
+app.get('/api/income', (req,res)=>{
+  const month = req.query.month || 'all';
+  if (typeof month !== 'string' || (month !== 'all' && !/^[0-9]{4}-(0[1-9]|1[0-2])$/.test(month))) return res.status(400).json({error:'El mes seleccionado no es válido.'});
+  const filter = month === 'all' ? '' : " AND substr(COALESCE(p.paid_at,''),1,7)=?";
+  const params = month === 'all' ? [] : [month];
+  const summary = db.prepare(`SELECT COALESCE(sum(p.amount),0) AS total, count(*) AS count FROM payments p WHERE p.status='Pagado'${filter}`).get(...params);
+  const payments = db.prepare(`SELECT p.*, clients.name AS client_name, jobs.title AS job_title FROM payments p LEFT JOIN clients ON clients.id=p.client_id LEFT JOIN jobs ON jobs.id=p.job_id WHERE p.status='Pagado'${filter} ORDER BY CASE WHEN p.paid_at='' THEN 1 ELSE 0 END, p.paid_at DESC, p.id DESC`).all(...params);
+  res.set('Cache-Control','no-store').json({month,total:Number(summary.total)||0,count:Number(summary.count)||0,payments});
+});
+app.use('/api', (req,res)=>res.status(404).json({error:'Ruta API no encontrada.'}));
 app.use('/api', (err,req,res,next) => { console.error(err); res.status(400).json({error:'No se pudo procesar la solicitud.'}); });
 app.get('*path', (req,res)=>res.sendFile(path.join(__dirname,'public','index.html')));
 app.listen(port, '0.0.0.0', () => console.log(`TecPhone Pro disponible en http://localhost:${port}`));

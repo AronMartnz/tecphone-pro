@@ -105,3 +105,5 @@ html[data-theme="light"] .backup-schedule-row{background:#f8f9fc}
 .income-entry>strong{white-space:nowrap;color:var(--text);font-size:13px}
 @media(max-width:760px){.income-filter-panel{align-items:flex-start;flex-direction:column;padding:16px}.income-filters{width:100%;display:grid;grid-template-columns:auto 1fr;gap:8px}.income-filters input{min-width:0;width:100%}.income-filters .button{grid-column:1/-1;justify-content:center}.income-summary-grid{gap:9px}.income-summary-grid .metric-card{height:116px}.income-entry{grid-template-columns:minmax(0,1fr) auto;gap:7px 12px;padding:13px}.income-entry-date{grid-column:1}.income-entry-info{grid-column:1/-1;grid-row:2}.income-entry .pill{grid-column:2;grid-row:1}.income-entry-method{grid-column:1}.income-entry>strong{grid-column:2;grid-row:3;text-align:right}}
 @media(max-width:390px){.income-summary-grid{grid-template-columns:1fr}.income-summary-grid .metric-card{height:105px}}
+
+[data-page][hidden]{display:none!important}

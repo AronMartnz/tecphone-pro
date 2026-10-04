@@ -80,3 +80,13 @@ data/                Base SQLite (se crea al iniciar)
 ```
 
 La caché de la PWA permite mostrar la carcasa de la app sin conexión; las operaciones y datos requieren que el servidor esté disponible. Para publicar fuera de localhost, sirve el sitio sobre HTTPS para habilitar la instalación PWA.
+
+## Validación y diferencias entre instalaciones
+
+Las altas y ediciones usan el mismo contrato de validación en Node y Cloudflare. Los importes en CLP, cantidades y porcentajes deben ser números enteros no negativos; el avance está limitado a 100. Se validan fechas reales, estados permitidos, longitudes de texto y referencias existentes. Los campos desconocidos se rechazan. Para quitar un cliente o una orden asociada, envía `null` en `client_id` o `job_id`. Esta versión no migra ni elimina datos históricos.
+
+Los pagos vinculados a Mercado Pago conservan el estado, método y fecha informados por el proveedor: esos campos son de solo lectura en el formulario y no se pueden cambiar manualmente por la API. La descripción y las asociaciones siguen siendo editables. Los otros problemas de integridad de cobros detectados en la auditoría requieren un lote posterior.
+
+Node incluye el informe de ingresos por mes y el resumen mensual. Cloudflare incluye además copias de seguridad, descargas privadas, consulta de estado de Mercado Pago y creación de pagos de proyectos. `/api/capabilities` describe qué funciones existen en cada instalación; la interfaz local oculta copias y descargas y no ofrece la consulta de Mercado Pago que no tiene implementada. Una ruta API desconocida devuelve 404 JSON, no una página HTML.
+
+Para verificar regresiones con Node 24, instala las dependencias bloqueadas con `npm ci` y ejecuta `node --test tests/frontend.test.cjs tests/api-contract.test.cjs`. Las pruebas Node usan SQLite real; las del Worker usan un adaptador SQLite en memoria y no sustituyen una comprobación con D1 en un entorno de pruebas.

@@ -1,3 +1,6 @@
+import validation from './validation.cjs';
+const { validateWrite } = validation;
+
 const resources = {
   clients: { fields: ['name','phone','email','address','notes'], required: ['name'], searchable: ['name','phone','email','address','notes'] },
   jobs: { fields: ['title','client_id','type','status','priority','description','amount','due_date'], required: ['title'], searchable: ['title','type','status','priority','description','due_date'] },
@@ -110,10 +113,11 @@ async function handleCollection(request, env, table, schema, id) {
   if (!id && request.method === 'POST') {
     let body;
     try { body = await request.json(); } catch { return error('El cuerpo debe ser JSON válido.'); }
-    for (const field of schema.required) if (body[field] === undefined || String(body[field]).trim() === '') return error(`El campo ${field} es obligatorio.`);
-    const fields = schema.fields.filter(field => body[field] !== undefined);
-    if (!fields.length) return error('No hay datos para guardar.');
-    const values = fields.map(field => body[field] ?? null);
+    const checked = validateWrite(table, body);
+    if (checked.error) return error(checked.error, checked.status || 400);
+    for (const reference of checked.references) if (!await env.DB.prepare(`SELECT id FROM ${reference.table} WHERE id=?`).bind(reference.id).first()) return error(`La asociación ${reference.field} no existe.`);
+    const fields = Object.keys(checked.data);
+    const values = fields.map(field => checked.data[field]);
     const result = await env.DB.prepare(`INSERT INTO ${table} (${fields.join(',')}) VALUES (${fields.map(() => '?').join(',')})`).bind(...values).run();
     const record = await env.DB.prepare(`SELECT * FROM ${table} WHERE id=?`).bind(result.meta.last_row_id).first();
     if (table === 'projects') await ensureProjectPayment(env, record);
@@ -123,9 +127,14 @@ async function handleCollection(request, env, table, schema, id) {
   if (id && request.method === 'PUT') {
     let body;
     try { body = await request.json(); } catch { return error('El cuerpo debe ser JSON válido.'); }
-    const fields = schema.fields.filter(field => body[field] !== undefined);
-    if (!fields.length) return error('No hay cambios para guardar.');
-    const result = await env.DB.prepare(`UPDATE ${table} SET ${fields.map(field => `${field}=?`).join(',')} WHERE id=?`).bind(...fields.map(field => body[field] ?? null), id).run();
+    const previous = await env.DB.prepare(`SELECT * FROM ${table} WHERE id=?`).bind(id).first();
+    if (!previous) return error('Registro no encontrado.', 404);
+    const checked = validateWrite(table, body, previous);
+    if (checked.error) return error(checked.error, checked.status || 400);
+    for (const reference of checked.references) if (!await env.DB.prepare(`SELECT id FROM ${reference.table} WHERE id=?`).bind(reference.id).first()) return error(`La asociación ${reference.field} no existe.`);
+    const fields = Object.keys(checked.data);
+    if (!fields.length) return json(previous);
+    const result = await env.DB.prepare(`UPDATE ${table} SET ${fields.map(field => `${field}=?`).join(',')} WHERE id=?`).bind(...fields.map(field => checked.data[field]), id).run();
     if (!result.meta.changes) return error('Registro no encontrado.', 404);
     const record = await env.DB.prepare(`SELECT * FROM ${table} WHERE id=?`).bind(id).first();
     if (table === 'projects') await ensureProjectPayment(env, record);
@@ -384,6 +393,7 @@ export default {
     const url = new URL(request.url);
     try {
       if (url.pathname === '/api/health' && request.method === 'GET') return json({ ok: true });
+      if (url.pathname === '/api/capabilities' && request.method === 'GET') return json({income:true,backups:true,downloads:true,paymentRefresh:true,projectPayments:true});
       if (url.pathname === '/api/payments/webhook' && request.method === 'POST') return await handleWebhook(request, env);
       if (url.pathname === '/api/auth/status' && request.method === 'GET') return await authStatus(request,env);
       if (url.pathname === '/api/auth/setup' && request.method === 'POST') return await authSetup(request,env);

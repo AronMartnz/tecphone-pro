@@ -24,5 +24,10 @@ jobs:
           node --check public/auth.js
           node --check public/payments.js
           node --check public/sw.js
+          node --check validation.cjs
       - name: Test frontend regressions
         run: node --test tests/frontend.test.cjs
+      - name: Install locked API dependencies
+        run: npm ci
+      - name: Test Node and Worker API contracts
+        run: node --test tests/api-contract.test.cjs

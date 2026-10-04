@@ -20,13 +20,16 @@ function formHarness(current) {
       jobs: { singular: 'orden', fields: [] },
       clients: { singular: 'cliente', fields: [] },
       payments: { singular: 'pago', fields: [] },
-    }, $: element, esc: String, Date,
+    }, $: element, esc: value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])), Date,
     FormData: class { constructor(form) { this.form = form; } entries() { return Object.entries(this.form.values); } },
     api: async (url, options) => { if (options) calls.push({ url, ...options }); return []; },
     notify() {}, renderDashboard() {}, loadRecords() {},
   });
   // Exercise the actual browser form functions without starting the unrelated page UI.
   const lines = fs.readFileSync(path.join(publicDir, 'app.js'), 'utf8').split(/\r?\n/);
+  for (const prefix of ['function selectOptions(', 'function providerFieldLocked(']) {
+    const line = lines.find(line => line.startsWith(prefix)); if (line) vm.runInContext(line, context);
+  }
   vm.runInContext(lines.find(line => line.startsWith('async function openForm(')), context);
   vm.runInContext(lines.find(line => line.startsWith("$('#recordForm').onsubmit=")), context);
   return { context, calls, submit: values => element('#recordForm').onsubmit({ preventDefault() {}, currentTarget: { values } }) };
@@ -58,7 +61,28 @@ test('paid date is filled according to the form resource', async () => {
   assert.match(JSON.parse(h.calls[0].body).paid_at, /^\d{4}-\d{2}-\d{2}$/);
 });
 
+test('empty relationship selections send null instead of omitting the update', async () => {
+  const h = formHarness('payments');
+  await h.context.openForm('payments', { id: 9 });
+  await h.submit({ description: 'Abono', amount: '1000', client_id: '', job_id: '' });
+  const data = JSON.parse(h.calls[0].body);
+  assert.equal(data.client_id, null); assert.equal(data.job_id, null);
+});
+
+test('provider state and method remain selected and provider fields are read-only', () => {
+  const h = formHarness('payments');
+  const html = h.context.selectOptions(['Pendiente', 'Pagado'], 'Reembolsado');
+  assert.match(html, /<option selected>Reembolsado<\/option>/);
+  assert.match(h.context.selectOptions(['Transferencia', 'Otro'], 'Mercado Pago'), /<option selected>Mercado Pago<\/option>/);
+  assert.match(h.context.selectOptions(['Pendiente'], '<legacy>'), /&lt;legacy&gt;/);
+  for (const field of ['status', 'method', 'paid_at']) assert.equal(h.context.providerFieldLocked('payments', field, { provider: 'Mercado Pago' }), true);
+  assert.equal(h.context.providerFieldLocked('payments', 'description', { provider: 'Mercado Pago' }), false);
+});
+
 test('service worker installs, activates, serves cached/offline assets and bypasses API', async () => {
+  const source = fs.readFileSync(path.join(publicDir, 'sw.js'), 'utf8');
+  const activeCache = source.match(/const CACHE='([^']+)'/)[1];
+  const scriptUrl = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8').match(/src="(\/app\.js\?v=\d+)"/)[1];
   const handlers = {};
   const cached = new Map();
   const deleted = [];
@@ -67,17 +91,17 @@ test('service worker installs, activates, serves cached/offline assets and bypas
     self: { addEventListener: (name, handler) => { handlers[name] = handler; },
       skipWaiting: async () => { skipped = true; }, clients: { claim: async () => { claimed = true; } } },
     caches: { open: async () => ({ addAll: async files => { installed = [...files]; }, put: async (request, response) => { cached.set(request.url, response); } }),
-      keys: async () => ['obsolete-cache', 'servitec-pro-v23'], delete: async key => { deleted.push(key); },
+      keys: async () => ['obsolete-cache', activeCache], delete: async key => { deleted.push(key); },
       match: async request => cached.get(typeof request === 'string' ? request : request.url) },
     fetch: async () => { throw new Error('offline'); },
   });
-  vm.runInContext(fs.readFileSync(path.join(publicDir, 'sw.js'), 'utf8'), context);
+  vm.runInContext(source, context);
   let work;
   handlers.install({ waitUntil: promise => { work = promise; } }); await work;
-  assert.ok(installed.includes('/')); assert.ok(installed.includes('/app.js?v=21')); assert.equal(skipped, true);
+  assert.ok(installed.includes('/')); assert.ok(installed.includes(scriptUrl)); assert.equal(skipped, true);
   handlers.activate({ waitUntil: promise => { work = promise; } }); await work;
   assert.deepEqual(deleted, ['obsolete-cache']); assert.equal(claimed, true);
-  const request = { url: 'https://app.test/styles.css?v=21', method: 'GET' };
+  const request = { url: 'https://app.test' + scriptUrl, method: 'GET' };
   cached.set(request.url, 'cached-style');
   handlers.fetch({ request, respondWith: promise => { work = promise; } }); assert.equal(await work, 'cached-style');
   cached.set('/', 'offline-shell');
