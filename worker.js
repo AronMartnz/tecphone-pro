@@ -91,14 +91,8 @@ async function ensureProjectPayment(env, project) {
     .bind(project.client_id || null, description, amount, marker).run();
 }
 
-async function ensureProjectPayments(env) {
-  const result = await env.DB.prepare('SELECT id,name,client_id,budget FROM projects ORDER BY id').all();
-  for (const project of result.results || []) await ensureProjectPayment(env, project);
-}
-
 async function handleCollection(request, env, table, schema, id) {
   if (!id && request.method === 'GET') {
-    if (table === 'payments') await ensureProjectPayments(env);
     const q = new URL(request.url).searchParams.get('q')?.trim();
     const joins = ['jobs','projects'].includes(table) ? ' LEFT JOIN clients ON clients.id='+table+'.client_id'
       : table === 'payments' ? ' LEFT JOIN clients ON clients.id=payments.client_id LEFT JOIN jobs ON jobs.id=payments.job_id' : '';

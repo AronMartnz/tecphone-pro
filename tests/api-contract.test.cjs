@@ -27,8 +27,7 @@ for (const [name, create] of [['Worker/SQLite adapter', workerFixture], ['Node/S
       ['null body', 'clients', null],
     ]) {
       await t.test(label + ' is rejected without writing', async () => {
-        // Payments GET has known side effects; check client/job/project/inventory rows by title/name instead.
-        const before = table === 'payments' ? null : await (await app.request('/api/' + table)).json();
+        const before = await (await app.request('/api/' + table)).json();
         const result = await write(table, body); assert.equal(result.status, 400); assert.match(result.headers.get('content-type'), /json/);
         assert.equal(typeof (await result.json()).error, 'string');
         if (before) assert.deepEqual(await (await app.request('/api/' + table)).json(), before);

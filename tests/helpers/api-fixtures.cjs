@@ -18,7 +18,9 @@ async function workerFixture() {
   }
   db.prepare('INSERT INTO app_users(id,username,password_salt,password_hash) VALUES(1,?,?,?)').run('auditor', '00', 'unused');
   const DB = {
+    queryCount: 0,
     prepare(sql) {
+      DB.queryCount++;
       const stmt = db.prepare(sql); let args = [];
       const prepared = {
         bind(...values) { args = values; return prepared; },
@@ -37,6 +39,10 @@ async function workerFixture() {
   const cookie = 'tp_session=' + payload + '.' + createHmac('sha256', secret).update(payload).digest('base64url');
   const env = { DB, APP_SESSION_SECRET: secret, ASSETS: { fetch: async () => new Response('<!doctype html>') } };
   return {
+    resetQueryCount() { DB.queryCount = 0; },
+    queryCount() { return DB.queryCount; },
+    paymentSnapshot() { return db.prepare('SELECT * FROM payments ORDER BY id').all(); },
+    totalChanges() { return db.prepare('SELECT total_changes() AS count').get().count; },
     async request(url, method = 'GET', body, auth = true) {
       return worker.fetch(new Request('https://test.invalid' + url, {
         method, headers: { 'Content-Type': 'application/json', ...(auth ? { cookie } : {}) },

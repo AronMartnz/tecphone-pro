@@ -30,4 +30,4 @@ jobs:
       - name: Install locked API dependencies
         run: npm ci
       - name: Test Node and Worker API contracts
-        run: node --test tests/api-contract.test.cjs
+        run: node --test tests/api-contract.test.cjs tests/payment-list.test.cjs
