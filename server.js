@@ -1,3 +1,4 @@
+const { reconcile } = require('./payment-policy.cjs');
 const express = require('express');
 const path = require('path');
 const fs = require('fs');
@@ -170,12 +171,18 @@ app.post('/api/payments/:id/checkout', async (req, res) => {
     if (!payment) return res.status(404).json({ error: 'Pago no encontrado.' });
     if (payment.status === 'Pagado') return res.status(409).json({ error: 'Este pago ya está marcado como pagado.' });
     if (payment.checkout_url) return res.json({ id: payment.id, checkout_url: payment.checkout_url, preference_id: payment.provider_preference_id });
+    if (!Number.isSafeInteger(payment.amount) || payment.amount <= 0) return res.status(409).json({ error: 'El importe debe ser un entero positivo en CLP.' });
+    if (payment.provider_preference_id) return res.status(409).json({ error: 'Hay una creación de enlace pendiente de revisión.' });
+    const reservation = 'creating:' + crypto.randomUUID();
+    const reference = payment.external_reference || 'servitec-payment:' + crypto.randomUUID();
+    const reserved = db.prepare("UPDATE payments SET provider='Mercado Pago',provider_preference_id=?,external_reference=? WHERE id=? AND amount=? AND status=? AND provider_preference_id='' AND checkout_url=''").run(reservation, reference, payment.id, payment.amount, payment.status);
+    if (!reserved.changes) return res.status(409).json({ error: 'El pago cambió o ya se está generando su enlace.' });
     const response = await fetch('https://api.mercadopago.com/checkout/preferences', {
       method: 'POST', headers: { Authorization: `Bearer ${mpAccessToken}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({
         items: [{ id: String(payment.id), title: payment.description, description: payment.job_title || 'Servicio técnico', quantity: 1, currency_id: 'CLP', unit_price: Number(payment.amount) }],
         payer: payment.client_email ? { email: payment.client_email } : undefined,
-        external_reference: String(payment.id),
+        external_reference: reference,
         notification_url: `${publicBaseUrl}/api/payments/webhook?source_news=webhooks`,
         back_urls: { success: `${publicBaseUrl}/?payment=success`, failure: `${publicBaseUrl}/?payment=failure`, pending: `${publicBaseUrl}/?payment=pending` },
         auto_return: 'approved', metadata: { tecphone_payment_id: payment.id }
@@ -183,11 +190,13 @@ app.post('/api/payments/:id/checkout', async (req, res) => {
     });
     const preference = await response.json();
     if (!response.ok) {
-      console.error('Mercado Pago preference error:', preference);
+      if (response.status >= 400 && response.status < 500) db.prepare('UPDATE payments SET provider=?,provider_preference_id=? WHERE id=? AND provider_preference_id=?').run(payment.provider, '', payment.id, reservation);
+      console.error('Mercado Pago preference error:', response.status);
       return res.status(502).json({ error: 'Mercado Pago no pudo crear el link. Revisa las credenciales y los datos del pago.' });
     }
+    if (!preference.id || typeof preference.init_point !== 'string' || !preference.init_point.startsWith('https://')) return res.status(502).json({ error: 'Respuesta de enlace incompleta; requiere revisión antes de reintentar.' });
     db.prepare(`UPDATE payments SET provider='Mercado Pago', provider_preference_id=?, checkout_url=?, external_reference=?, method='Mercado Pago'
-      WHERE id=?`).run(preference.id, preference.init_point, String(payment.id), payment.id);
+      WHERE id=? AND provider_preference_id=?`).run(String(preference.id), preference.init_point, reference, payment.id, reservation);
     res.status(201).json({ id: payment.id, checkout_url: preference.init_point, preference_id: preference.id });
   } catch (error) {
     console.error(error);
@@ -204,12 +213,10 @@ app.post('/api/payments/webhook', async (req, res) => {
     const response = await fetch(`https://api.mercadopago.com/v1/payments/${encodeURIComponent(dataId)}`, { headers: { Authorization: `Bearer ${mpAccessToken}` } });
     if (!response.ok) return res.sendStatus(502);
     const detail = await response.json();
-    const paymentId = Number(detail.external_reference || detail.metadata?.tecphone_payment_id);
-    if (!Number.isSafeInteger(paymentId)) return res.sendStatus(200);
-    const local = db.prepare('SELECT id, amount FROM payments WHERE id=?').get(paymentId);
-    if (!local || detail.currency_id !== 'CLP' || Math.round(Number(detail.transaction_amount) * 100) !== Math.round(Number(local.amount) * 100)) return res.sendStatus(200);
-    const status = ({ approved: 'Pagado', pending: 'Pendiente', in_process: 'Pendiente', authorized: 'Pendiente', rejected: 'Rechazado', cancelled: 'Cancelado', refunded: 'Reembolsado', charged_back: 'Reembolsado' })[detail.status];
-    if (status) db.prepare(`UPDATE payments SET status=?, provider_payment_id=?, paid_at=? WHERE id=?`).run(status, String(detail.id), status === 'Pagado' ? new Date().toISOString().slice(0,10) : '', paymentId);
+    if (String(detail.id) !== String(dataId)) return res.sendStatus(502);
+    const local = db.prepare("SELECT * FROM payments WHERE provider='Mercado Pago' AND external_reference=?").get(String(detail.external_reference || ''));
+    const decision = local && reconcile(local, [detail]);
+    if (decision) db.prepare('UPDATE payments SET status=?,provider_payment_id=?,paid_at=? WHERE id=? AND amount=? AND provider_payment_id=? AND status=? AND external_reference=?').run(decision.status, decision.id, decision.paidAt, local.id, local.amount, local.provider_payment_id, local.status, local.external_reference);
     return res.sendStatus(200);
   } catch (error) {
     console.error('Mercado Pago webhook error:', error);
@@ -255,6 +262,7 @@ for (const [table, schema] of Object.entries(resources)) {
     res.json(db.prepare(`SELECT * FROM ${table} WHERE id=?`).get(req.params.id));
   });
   app.delete(`/api/${table}/:id`, (req,res) => {
+    if (table === 'payments' && db.prepare('SELECT provider FROM payments WHERE id=?').get(req.params.id)?.provider === 'Mercado Pago') return res.status(409).json({ error: 'Un pago asociado a Mercado Pago debe conservarse para conciliar sus notificaciones.' });
     const result = db.prepare(`DELETE FROM ${table} WHERE id=?`).run(req.params.id);
     result.changes ? res.status(204).end() : res.status(404).json({error:'Registro no encontrado.'});
   });

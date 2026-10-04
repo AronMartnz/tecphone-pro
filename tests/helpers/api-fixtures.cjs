@@ -39,13 +39,15 @@ async function workerFixture() {
   const cookie = 'tp_session=' + payload + '.' + createHmac('sha256', secret).update(payload).digest('base64url');
   const env = { DB, APP_SESSION_SECRET: secret, ASSETS: { fetch: async () => new Response('<!doctype html>') } };
   return {
+    env,
+    setPaymentFields(id, fields) { const keys = Object.keys(fields); db.prepare('UPDATE payments SET ' + keys.map(key => key + '=?').join(',') + ' WHERE id=?').run(...Object.values(fields), id); },
     resetQueryCount() { DB.queryCount = 0; },
     queryCount() { return DB.queryCount; },
     paymentSnapshot() { return db.prepare('SELECT * FROM payments ORDER BY id').all(); },
     totalChanges() { return db.prepare('SELECT total_changes() AS count').get().count; },
-    async request(url, method = 'GET', body, auth = true) {
+    async request(url, method = 'GET', body, auth = true, headers = {}) {
       return worker.fetch(new Request('https://test.invalid' + url, {
-        method, headers: { 'Content-Type': 'application/json', ...(auth ? { cookie } : {}) },
+        method, headers: { 'Content-Type': 'application/json', ...(auth ? { cookie } : {}), ...headers },
         body: body === undefined ? undefined : JSON.stringify(body),
       }), env);
     },
@@ -54,14 +56,16 @@ async function workerFixture() {
   };
 }
 
-async function nodeFixture() {
+async function nodeFixture(options = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'servitec-api-test-'));
   fs.copyFileSync(path.join(root, 'server.js'), path.join(dir, 'server.js'));
   if (fs.existsSync(path.join(root, 'validation.cjs'))) fs.copyFileSync(path.join(root, 'validation.cjs'), path.join(dir, 'validation.cjs'));
+  if (fs.existsSync(path.join(root, 'payment-policy.cjs'))) fs.copyFileSync(path.join(root, 'payment-policy.cjs'), path.join(dir, 'payment-policy.cjs'));
   fs.cpSync(path.join(root, 'public'), path.join(dir, 'public'), { recursive: true });
   const port = 32000 + Math.floor(Math.random() * 2000);
-  const child = spawn(process.execPath, ['server.js'], {
-    cwd: dir, env: { ...process.env, NODE_PATH: path.join(root, 'node_modules'), PORT: String(port), APP_SETUP_KEY: 'test-only-setup', APP_SESSION_SECRET: secret },
+  if (options.mockProviderCode) fs.writeFileSync(path.join(dir, 'mock-provider.cjs'), options.mockProviderCode);
+  const child = spawn(process.execPath, [...(options.mockProviderCode ? ['--require', './mock-provider.cjs'] : []), 'server.js'], {
+    cwd: dir, env: { ...process.env, NODE_PATH: path.join(root, 'node_modules'), PORT: String(port), APP_SETUP_KEY: 'test-only-setup', APP_SESSION_SECRET: secret, ...(options.mockProviderCode ? { MERCADOPAGO_ACCESS_TOKEN: 'fake-test-token', MERCADOPAGO_WEBHOOK_SECRET: 'fake-webhook-secret', PUBLIC_BASE_URL: 'https://test.invalid' } : {}) },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let logs = ''; child.stdout.on('data', data => { logs += data; }); child.stderr.on('data', data => { logs += data; });

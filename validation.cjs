@@ -49,6 +49,8 @@ function validateWrite(table, body, previous = null) {
   }
   if (!Object.keys(output).length) return { error: 'No hay datos para guardar.' };
   if (table === 'payments' && previous?.provider === 'Mercado Pago') {
+    if (Object.hasOwn(output, 'amount') && output.amount !== previous.amount) return { error: 'El importe está fijado por el enlace de Mercado Pago. Crea otro pago para cobrar un importe diferente.', status: 409 };
+    delete output.amount;
     for (const field of ['status', 'method', 'paid_at']) {
       if (Object.hasOwn(output, field) && output[field] !== previous[field]) return { error: 'El estado, método y fecha de este pago se consultan en Mercado Pago.', status: 409 };
       // Equal values are omitted too, so a concurrent provider update cannot be reset.

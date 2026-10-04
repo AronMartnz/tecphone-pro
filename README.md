@@ -90,3 +90,12 @@ Los pagos vinculados a Mercado Pago conservan el estado, método y fecha informa
 Node incluye el informe de ingresos por mes y el resumen mensual. Cloudflare incluye además copias de seguridad, descargas privadas, consulta de estado de Mercado Pago y creación de pagos de proyectos. `/api/capabilities` describe qué funciones existen en cada instalación; la interfaz local oculta copias y descargas y no ofrece la consulta de Mercado Pago que no tiene implementada. Una ruta API desconocida devuelve 404 JSON, no una página HTML.
 
 Para verificar regresiones con Node 24, instala las dependencias bloqueadas con `npm ci` y ejecuta `node --test tests/frontend.test.cjs tests/api-contract.test.cjs`. Las pruebas Node usan SQLite real; las del Worker usan un adaptador SQLite en memoria y no sustituyen una comprobación con D1 en un entorno de pruebas.
+# Integridad de cobros de Mercado Pago
+
+El importe de un pago queda fijado desde que empieza a generarse su enlace. Para cobrar otro importe, crea otro registro de pago. Los registros asociados a Mercado Pago no se eliminan, para conservar la correlación de sus notificaciones y reembolsos. Cambiar el presupuesto de un proyecto no modifica un enlace ya generado.
+
+La creación del enlace reserva el registro antes de llamar al proveedor. Dos solicitudes simultáneas no generan dos preferencias desde la aplicación. Un rechazo HTTP 4xx libera la reserva; una desconexión, respuesta 5xx o respuesta incompleta la conserva, porque el resultado remoto puede ser incierto. Un administrador debe comprobar en Mercado Pago si existe una preferencia y resolver la reserva antes de reintentar; no hay una pantalla de recuperación automática en esta versión. Nunca borres la reserva sin revisar el resultado remoto.
+
+La conciliación exige coincidencia de referencia, moneda CLP e importe. Los reembolsos parciales, múltiples intentos con resultados financieros incompatibles, resultados incompletos y aprobaciones sin fecha del proveedor se marcan como `Revisión requerida` y no se suman a ingresos. Este estado requiere revisión en Mercado Pago; la app todavía no calcula ingresos netos de reembolsos parciales ni ofrece un flujo de resolución de discrepancias. La consulta busca como máximo 20 resultados y trata un resultado paginado incompleto como revisión, sin asumir que todo el historial fue consultado.
+
+Pruebas adicionales: `node --test tests/payment-integrity.test.cjs`. Usan respuestas simuladas y datos temporales; no realizan cobros ni consultan credenciales reales.
