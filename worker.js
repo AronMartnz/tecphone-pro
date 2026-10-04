@@ -1,4 +1,6 @@
 import paymentPolicy from './payment-policy.cjs';
+import paymentReview from './payment-review.cjs';
+const { reviewPayment, recoverPreference } = paymentReview;
 const { reconcile } = paymentPolicy;
 import validation from './validation.cjs';
 const { validateWrite } = validation;
@@ -445,6 +447,19 @@ export default {
 
       const paymentRefresh = url.pathname.match(/^\/api\/payments\/(\d+)\/refresh$/);
       if (paymentRefresh && request.method === 'POST') return await refreshMercadoPagoPayment(env, Number(paymentRefresh[1]));
+      const review = url.pathname.match(/^\/api\/payments\/(\d+)\/(review|recover)$/);
+      if (review && ((review[2] === 'review' && request.method === 'GET') || (review[2] === 'recover' && request.method === 'POST'))) {
+        const local = await env.DB.prepare('SELECT * FROM payments WHERE id=?').bind(Number(review[1])).first();
+        if (!local) return error('Pago no encontrado.', 404);
+        try {
+          if (review[2] === 'review') return json(await reviewPayment(local, env.MERCADOPAGO_ACCESS_TOKEN));
+          let body; try { body = await request.json(); } catch { return error('El cuerpo debe ser JSON válido.'); }
+          const preference = await recoverPreference(local, env.MERCADOPAGO_ACCESS_TOKEN, body?.preferenceId);
+          const result = await env.DB.prepare("UPDATE payments SET provider_preference_id=?,checkout_url=?,method='Mercado Pago' WHERE id=? AND provider_preference_id=? AND external_reference=? AND amount=? AND checkout_url=''").bind(preference.id, preference.checkout_url, local.id, local.provider_preference_id, local.external_reference, local.amount).run();
+          if (!result.meta.changes) return error('El pago cambió durante la recuperación. Vuelve a consultar.', 409);
+          return json({ message:'Enlace verificado y recuperado. No se creó un cobro nuevo.' });
+        } catch (cause) { return error(cause.status ? cause.message : 'No se pudo comprobar Mercado Pago. El pago permanece sin cambios.', cause.status || 502); }
+      }
       const match = url.pathname.match(/^\/api\/(clients|jobs|projects|inventory|payments)(?:\/(\d+))?$/);
       if (match) return await handleCollection(request, env, match[1], resources[match[1]], match[2] ? Number(match[2]) : null);
       if (url.pathname.startsWith('/api/')) return error('Ruta API no encontrada.', 404);

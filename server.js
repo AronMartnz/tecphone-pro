@@ -1,4 +1,5 @@
 const { reconcile } = require('./payment-policy.cjs');
+const { reviewPayment, recoverPreference } = require('./payment-review.cjs');
 const express = require('express');
 const path = require('path');
 const fs = require('fs');
@@ -119,7 +120,7 @@ app.post('/api/auth/login', async (req,res) => {
   sendSession(req,res,user); res.set('Cache-Control','no-store').json({ok:true});
 });
 app.post('/api/auth/logout', (req,res)=>{res.clearCookie('tp_session',{httpOnly:true,sameSite:'strict',secure:req.secure||req.get('x-forwarded-proto')==='https',path:'/'});res.json({ok:true});});
-app.get('/api/capabilities', (req,res)=>res.set('Cache-Control','no-store').json({income:true,backups:false,downloads:false,paymentRefresh:false,projectPayments:false}));
+app.get('/api/capabilities', (req,res)=>res.set('Cache-Control','no-store').json({income:true,backups:false,downloads:false,paymentRefresh:true,projectPayments:false}));
 
 app.use('/api', (req,res,next) => {
   if (['/health','/payments/webhook','/auth/status','/auth/login','/auth/setup','/auth/logout'].includes(req.path)) return next();
@@ -222,6 +223,32 @@ app.post('/api/payments/webhook', async (req, res) => {
     console.error('Mercado Pago webhook error:', error);
     return res.sendStatus(500);
   }
+});
+app.get('/api/payments/:id/review', async (req,res) => {
+  res.set('Cache-Control','no-store');
+  const local = db.prepare('SELECT * FROM payments WHERE id=?').get(req.params.id);
+  if (!local) return res.status(404).json({ error:'Pago no encontrado.' });
+  try { res.json(await reviewPayment(local,mpAccessToken)); } catch (cause) { res.status(cause.status || 502).json({ error:cause.status ? cause.message : 'No se pudo comprobar Mercado Pago. El pago permanece sin cambios.' }); }
+});
+app.post('/api/payments/:id/refresh', async (req,res) => {
+  const local = db.prepare('SELECT * FROM payments WHERE id=?').get(req.params.id);
+  if (!local) return res.status(404).json({ error:'Pago no encontrado.' });
+  try {
+    const { decision } = await reviewPayment(local,mpAccessToken);
+    if (!decision) return res.json({ updated:false,status:local.status,message:'No hay un pago válido para esta referencia.' });
+    const result=db.prepare('UPDATE payments SET status=?,provider_payment_id=?,paid_at=? WHERE id=? AND amount=? AND provider_payment_id=? AND status=? AND external_reference=?').run(decision.status,decision.id,decision.paidAt,local.id,local.amount,local.provider_payment_id,local.status,local.external_reference);
+    res.json({ updated:!!result.changes,status:result.changes ? decision.status : local.status,message:result.changes ? 'Estado consultado: ' + decision.status + '.' : 'El pago cambió durante la consulta. Vuelve a consultar.' });
+  } catch (cause) { res.status(cause.status || 502).json({ error:cause.status ? cause.message : 'No se pudo comprobar Mercado Pago. El pago permanece sin cambios.' }); }
+});
+app.post('/api/payments/:id/recover', async (req,res) => {
+  const local = db.prepare('SELECT * FROM payments WHERE id=?').get(req.params.id);
+  if (!local) return res.status(404).json({ error:'Pago no encontrado.' });
+  try {
+    const preference=await recoverPreference(local,mpAccessToken,req.body?.preferenceId);
+    const result=db.prepare("UPDATE payments SET provider_preference_id=?,checkout_url=?,method='Mercado Pago' WHERE id=? AND provider_preference_id=? AND external_reference=? AND amount=? AND checkout_url=''").run(preference.id,preference.checkout_url,local.id,local.provider_preference_id,local.external_reference,local.amount);
+    if (!result.changes) return res.status(409).json({ error:'El pago cambió durante la recuperación. Vuelve a consultar.' });
+    res.json({ message:'Enlace verificado y recuperado. No se creó un cobro nuevo.' });
+  } catch (cause) { res.status(cause.status || 502).json({ error:cause.status ? cause.message : 'No se pudo comprobar Mercado Pago. El pago permanece sin cambios.' }); }
 });
 const resources = {
   clients: { fields: ['name','phone','email','address','notes'], required: ['name'] },

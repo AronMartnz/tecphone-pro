@@ -107,3 +107,6 @@ html[data-theme="light"] .backup-schedule-row{background:#f8f9fc}
 @media(max-width:390px){.income-summary-grid{grid-template-columns:1fr}.income-summary-grid .metric-card{height:105px}}
 
 [data-page][hidden]{display:none!important}
+.payment-review-dialog{width:min(620px,calc(100vw - 24px));max-height:90vh;overflow:auto;padding:22px;border:1px solid var(--line);border-radius:16px;background:var(--panel);color:var(--text);box-shadow:0 22px 80px #0006}.review-summary,.review-message,.review-attempts{margin:16px 0;overflow-wrap:anywhere}.review-attempt-list{display:grid;gap:10px}.review-attempt-list article{display:grid;gap:5px;padding:12px;border:1px solid var(--line);border-radius:10px}.review-recovery{padding:14px;border:1px solid var(--line);border-radius:10px}.review-recovery[hidden]{display:none}.review-recovery p{font-size:13px;line-height:1.5}.mp-review{white-space:nowrap}
+
+.payments-table-wrap .payment-record-row .small-action.mp-review,.small-action.mp-review{width:auto;height:auto;padding:8px 10px}.payment-review-dialog::backdrop{background:#0006}

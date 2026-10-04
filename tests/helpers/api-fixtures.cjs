@@ -61,6 +61,7 @@ async function nodeFixture(options = {}) {
   fs.copyFileSync(path.join(root, 'server.js'), path.join(dir, 'server.js'));
   if (fs.existsSync(path.join(root, 'validation.cjs'))) fs.copyFileSync(path.join(root, 'validation.cjs'), path.join(dir, 'validation.cjs'));
   if (fs.existsSync(path.join(root, 'payment-policy.cjs'))) fs.copyFileSync(path.join(root, 'payment-policy.cjs'), path.join(dir, 'payment-policy.cjs'));
+  if (fs.existsSync(path.join(root, 'payment-review.cjs'))) fs.copyFileSync(path.join(root, 'payment-review.cjs'), path.join(dir, 'payment-review.cjs'));
   fs.cpSync(path.join(root, 'public'), path.join(dir, 'public'), { recursive: true });
   const port = 32000 + Math.floor(Math.random() * 2000);
   if (options.mockProviderCode) fs.writeFileSync(path.join(dir, 'mock-provider.cjs'), options.mockProviderCode);
@@ -90,7 +91,11 @@ async function nodeFixture(options = {}) {
     const setup = await request('/api/auth/setup', 'POST', { setupKey: 'test-only-setup', username: 'auditor', password: 'TestPassword42' });
     if (setup.status !== 201) throw new Error(await setup.text());
     cookie = setup.headers.get('set-cookie').split(';')[0];
-    return { request, close, setProviderPayment(id) {
+    return { request, close, baseUrl:'http://127.0.0.1:' + port, setPaymentFields(id, fields) {
+      const Database = require(path.join(root, 'node_modules/better-sqlite3'));
+      const db = new Database(path.join(dir, 'data/tecphone.db')); const keys=Object.keys(fields);
+      db.prepare('UPDATE payments SET '+keys.map(key=>key+'=?').join(',')+' WHERE id=?').run(...Object.values(fields),id); db.close();
+    }, setProviderPayment(id) {
       const Database = require(path.join(root, 'node_modules/better-sqlite3'));
       const db = new Database(path.join(dir, 'data/tecphone.db'));
       db.prepare("UPDATE payments SET provider='Mercado Pago',method='Mercado Pago',status='Reembolsado' WHERE id=?").run(id); db.close();
