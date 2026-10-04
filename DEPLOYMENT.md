@@ -33,3 +33,5 @@ No publiques un enlace de descarga hasta que el paquete y su hash estén verific
 ## Servidor Node detrás de un proxy
 
 Configura APP_TRUST_PROXY con las IP/CIDR explícitas de proxies confiables (por ejemplo loopback si aplica). No uses confianza global. Cookies Secure dependen de HTTPS reconocido por Express. Las instalaciones nuevas no reciben clientes ni ingresos ficticios; SERVITEC_DEMO_MODE=true habilita datos de ejemplo únicamente para demostraciones aisladas.
+
+La plantilla wrangler.staging.jsonc apunta a servitec-pro-staging, desactiva las tareas programadas y no usa el bucket de producción. Sustituye únicamente REPLACE_WITH_STAGING_D1_ID por el identificador de la D1 de pruebas recién creada. Usa siempre --config wrangler.staging.jsonc al aplicar migraciones, introducir secretos o desplegar pruebas. El identificador incompleto impide un despliegue accidental antes de crear la base.
