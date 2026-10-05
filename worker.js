@@ -216,7 +216,7 @@ async function getSessionUser(request,env) {
   } catch { return null; }
 }
 function sessionCookie(token,request) {
-  const secure=new URL(request.url).protocol==='https:'?' Secure':'';
+  const secure=new URL(request.url).protocol==='https:'?'; Secure':'';
   return `tp_session=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000${secure}`;
 }
 async function authStatus(request,env) {
@@ -496,4 +496,3 @@ async function applyProviderDecision(env, local, decision) {
 }
 
 export default appWorker;
-
