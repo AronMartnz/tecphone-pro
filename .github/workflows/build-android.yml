@@ -11,11 +11,14 @@ on:
       - 'public/manifest.json'
       - 'public/sw.js'
       - 'src-tauri/**'
+      - 'rust-toolchain.toml'
       - '.github/workflows/build-android.yml'
+  pull_request:
+    paths: ['rust-toolchain.toml', 'src-tauri/**', 'package.json', 'package-lock.json', '.github/workflows/build-android.yml']
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
@@ -45,22 +48,28 @@ jobs:
           sudo apt-get install -y build-essential curl wget file libxdo-dev libssl-dev librsvg2-dev patchelf libwebkit2gtk-4.1-dev
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@1.99.0
 
-      - name: Install Tauri command line
-        run: cargo install tauri-cli --version "^2.0.0" --locked
+      - name: Install Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install locked tools
+        run: npm ci
+      - name: Verify locked Rust dependencies
+        run: cargo metadata --locked --no-deps --format-version 1 --manifest-path src-tauri/Cargo.toml
 
       - name: Initialize Android project
-        working-directory: src-tauri
-        run: cargo tauri android init --ci
+        run: npm exec tauri -- android init --ci
 
       - name: Generate app icons
-        working-directory: src-tauri
-        run: cargo tauri icon "../public/android-launcher-icon.png" --output icons
+        run: npm exec tauri -- icon public/android-launcher-icon.png --output src-tauri/icons
 
       - name: Build debug-signed APK
-        working-directory: src-tauri
-        run: cargo tauri android build --apk --debug
+        run: npm exec tauri -- android build --apk --debug --ci
+
+      - name: Verify lock remains unchanged
+        run: git diff --exit-code -- src-tauri/Cargo.lock
 
       - name: Prepare APK
         shell: bash
@@ -70,19 +79,15 @@ jobs:
             echo "No APK was produced."
             exit 1
           fi
-          cp "$apk" "$RUNNER_TEMP/ServiTec.Pro_1.0.0_android-test.apk"
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$RUNNER_TEMP/ServiTec.Pro_1.0.0_android-test.apk"
+          cp "$apk" "$RUNNER_TEMP/ServiTec.Pro_1.0.4_android-test.apk"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$RUNNER_TEMP/ServiTec.Pro_1.0.4_android-test.apk"
 
       - name: Save APK as a workflow artifact
         uses: actions/upload-artifact@v4
         with:
           name: servitec-pro-android-test
-          path: ${{ runner.temp }}/ServiTec.Pro_1.0.0_android-test.apk
+          path: ${{ runner.temp }}/ServiTec.Pro_1.0.4_android-test.apk
           if-no-files-found: error
           retention-days: 30
 
-      - name: Add APK to the published download release
-        if: github.ref == 'refs/heads/main'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release upload desktop-v1.0.0 "$RUNNER_TEMP/ServiTec.Pro_1.0.0_android-test.apk" --repo "$GITHUB_REPOSITORY" --clobber
+
