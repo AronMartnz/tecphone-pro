@@ -28,10 +28,11 @@ Publica primero la versión validada en pruebas. Verifica base/bucket, migracion
 
 Los workflows compilan Windows, macOS y Linux desde PR y producen artefactos para revisar. Android genera un APK debug de pruebas y no lo sube a una release productiva. La distribución Android final necesita firma de publicación y una prueba en dispositivo; la de escritorio requiere probar instalación y sesión persistente y decidir certificados de firma. Los instaladores abren la URL cloud de producción.
 
-No publiques un enlace de descarga hasta que el paquete y su hash estén verificados y el objeto R2 esperado exista. Crear una release de GitHub no copia automáticamente los paquetes a R2. Guarda Cargo.lock generado por la compilación y úsalo para la versión final; sin él, las dependencias Rust aún no están completamente fijadas.
+No publiques un enlace de descarga hasta que el paquete y su hash estén verificados y el objeto R2 esperado exista. Crear una release de GitHub no copia automáticamente los paquetes a R2. Cargo.lock está versionado y Rust está fijado en 1.99.0. Las compilaciones verifican el grafo bloqueado y fallan si modifican Cargo.lock. Los cambios de dependencias deben revisarse en una rama antes de publicar.
 
 ## Servidor Node detrás de un proxy
 
 Configura APP_TRUST_PROXY con las IP/CIDR explícitas de proxies confiables (por ejemplo loopback si aplica). No uses confianza global. Cookies Secure dependen de HTTPS reconocido por Express. Las instalaciones nuevas no reciben clientes ni ingresos ficticios; SERVITEC_DEMO_MODE=true habilita datos de ejemplo únicamente para demostraciones aisladas.
 
 La plantilla wrangler.staging.jsonc apunta a servitec-pro-staging, desactiva las tareas programadas y no usa el bucket de producción. Sustituye únicamente REPLACE_WITH_STAGING_D1_ID por el identificador de la D1 de pruebas recién creada. Usa siempre --config wrangler.staging.jsonc al aplicar migraciones, introducir secretos o desplegar pruebas. El identificador incompleto impide un despliegue accidental antes de crear la base.
+

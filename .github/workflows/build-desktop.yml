@@ -9,9 +9,10 @@ on:
       - 'public/manifest.json'
       - 'public/sw.js'
       - 'src-tauri/**'
+      - 'rust-toolchain.toml'
       - '.github/workflows/build-desktop.yml'
   pull_request:
-    paths: ['src-tauri/**', 'package.json', 'package-lock.json', '.github/workflows/build-desktop.yml']
+    paths: ['rust-toolchain.toml', 'src-tauri/**', 'package.json', 'package-lock.json', '.github/workflows/build-desktop.yml']
   workflow_dispatch:
 
 permissions:
@@ -51,7 +52,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y build-essential curl wget file libxdo-dev libssl-dev librsvg2-dev patchelf libwebkit2gtk-4.1-dev
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@1.99.0
         with:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
       - name: Install Node
@@ -60,13 +61,16 @@ jobs:
           node-version: '24'
       - name: Install locked tools
         run: npm ci
-      - name: Generate Rust dependency lock
-        run: cargo generate-lockfile --manifest-path src-tauri/Cargo.toml
+      - name: Verify locked Rust dependencies
+        run: cargo metadata --locked --no-deps --format-version 1 --manifest-path src-tauri/Cargo.toml
       - name: Generate app icons
         run: npm exec tauri -- icon public/app-icon.png --output src-tauri/icons
       - name: Build installers
         shell: bash
-        run: npm exec tauri -- build --ci ${{ matrix.target && format('--target {0}', matrix.target) || '' }} --bundles ${{ matrix.bundles }}
+        run: npm exec tauri -- build --ci ${{ matrix.target && format('--target {0}', matrix.target) || '' }} --bundles ${{ matrix.bundles }} -- --locked
+      - name: Verify lock remains unchanged
+        run: git diff --exit-code -- src-tauri/Cargo.lock
+
       - name: Save Rust lock for reproducibility
         uses: actions/upload-artifact@v4
         with:
@@ -116,3 +120,4 @@ jobs:
               --title "ServiTec Pro para escritorio ${VERSION}" \
               --notes "Instaladores para Windows, macOS y Linux. La aplicación utiliza la cuenta y los datos alojados en ServiTec Pro. La firma de código se puede añadir cuando se configuren certificados de distribución."
           fi
+

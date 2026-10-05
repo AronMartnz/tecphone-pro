@@ -11,9 +11,10 @@ on:
       - 'public/manifest.json'
       - 'public/sw.js'
       - 'src-tauri/**'
+      - 'rust-toolchain.toml'
       - '.github/workflows/build-android.yml'
   pull_request:
-    paths: ['src-tauri/**', 'package.json', 'package-lock.json', '.github/workflows/build-android.yml']
+    paths: ['rust-toolchain.toml', 'src-tauri/**', 'package.json', 'package-lock.json', '.github/workflows/build-android.yml']
   workflow_dispatch:
 
 permissions:
@@ -47,7 +48,7 @@ jobs:
           sudo apt-get install -y build-essential curl wget file libxdo-dev libssl-dev librsvg2-dev patchelf libwebkit2gtk-4.1-dev
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@1.99.0
 
       - name: Install Node
         uses: actions/setup-node@v4
@@ -55,8 +56,8 @@ jobs:
           node-version: '24'
       - name: Install locked tools
         run: npm ci
-      - name: Generate Rust dependency lock
-        run: cargo generate-lockfile --manifest-path src-tauri/Cargo.toml
+      - name: Verify locked Rust dependencies
+        run: cargo metadata --locked --no-deps --format-version 1 --manifest-path src-tauri/Cargo.toml
 
       - name: Initialize Android project
         run: npm exec tauri -- android init --ci
@@ -66,6 +67,9 @@ jobs:
 
       - name: Build debug-signed APK
         run: npm exec tauri -- android build --apk --debug --ci
+
+      - name: Verify lock remains unchanged
+        run: git diff --exit-code -- src-tauri/Cargo.lock
 
       - name: Prepare APK
         shell: bash
@@ -85,4 +89,5 @@ jobs:
           path: ${{ runner.temp }}/ServiTec.Pro_1.0.4_android-test.apk
           if-no-files-found: error
           retention-days: 30
+
 
