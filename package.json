@@ -14,7 +14,7 @@
     "tauri": "tauri"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=24"
   },
   "dependencies": {
     "better-sqlite3": "^12.2.0",
@@ -25,3 +25,4 @@
     "wrangler": "4.147.0"
   }
 }
+
