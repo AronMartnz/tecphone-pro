@@ -36,3 +36,8 @@ Configura APP_TRUST_PROXY con las IP/CIDR explícitas de proxies confiables (por
 
 La plantilla wrangler.staging.jsonc apunta a servitec-pro-staging, desactiva las tareas programadas y no usa el bucket de producción. Sustituye únicamente REPLACE_WITH_STAGING_D1_ID por el identificador de la D1 de pruebas recién creada. Usa siempre --config wrangler.staging.jsonc al aplicar migraciones, introducir secretos o desplegar pruebas. El identificador incompleto impide un despliegue accidental antes de crear la base.
 
+## Publicación web primero (decisión del propietario, 2026-10-05)
+
+Esta versión no incluye el binding DOWNLOADS en producción. La capacidad downloads queda desactivada y la interfaz oculta los enlaces de instaladores; los objetos existentes de R2 no se borran. La distribución de escritorio y Android queda pendiente de pruebas en dispositivos y revisión de firma/hashes.
+
+Cloudflare Builds valida las ramas mediante `npx wrangler deploy --dry-run`; el comando de producción continúa siendo `npx wrangler deploy`. No se crean vistas previas que reutilicen la D1 productiva. Staging es el entorno separado para pruebas funcionales. Integrar main puede disparar automáticamente el despliegue productivo, por lo que debe ocurrir solo después de aprobar la publicación concreta.
