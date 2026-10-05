@@ -10,7 +10,8 @@
     "test": "node --test tests/*.test.cjs",
     "check:syntax": "node scripts/check-syntax.cjs",
     "build:worker": "wrangler deploy --dry-run --outdir dist/worker",
-    "desktop:build": "tauri build --ci"
+    "desktop:build": "tauri build --ci",
+    "tauri": "tauri"
   },
   "engines": {
     "node": ">=20"
