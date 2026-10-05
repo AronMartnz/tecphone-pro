@@ -22,5 +22,16 @@
       "database_id": "840adea8-672d-4813-93e9-636127f6d7a5",
       "migrations_dir": "migrations"
     }
-  ]
+  ],
+  "previews": {
+    "r2_buckets": [],
+    "d1_databases": [
+      {
+        "database_id": "05602437-c310-4ede-8a94-fc7e6504b955",
+        "migrations_dir": "migrations",
+        "binding": "DB",
+        "database_name": "servitec-pro-staging"
+      }
+    ]
+  }
 }
