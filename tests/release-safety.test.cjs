@@ -74,3 +74,8 @@ test('restore rejects concurrent writes instead of overwriting them',async t=>{
   assert.equal((await app.request('/api/backups/'+backup.id+'/restore','POST',{confirm:true})).status,409);
   assert.equal(app.db.prepare('SELECT name FROM clients').get().name,'Concurrent');assert.equal(app.db.prepare('SELECT count(*) n FROM app_backups').get().n,1);
 });
+
+test('Worker stops reading an oversized streamed request before buffering it all',async()=>{
+ const fixture=await workerFixture();try{const {default:worker}=await import(require('node:url').pathToFileURL(require('node:path').resolve(__dirname,'../worker.js')).href);let pulled=0,cancelled=false;const stream=new ReadableStream({pull(controller){pulled++;controller.enqueue(new Uint8Array(100000));if(pulled===50)controller.close();},cancel(){cancelled=true;}});const response=await worker.fetch(new Request('https://test.invalid/api/auth/login',{method:'POST',body:stream,duplex:'half'}),fixture.env);assert.equal(response.status,413);assert.equal(cancelled,true);assert.ok(pulled<50);assert.equal(fixture.db.prepare('SELECT COUNT(*) AS n FROM auth_attempts').get().n,0);}finally{await fixture.close();}
+});
+

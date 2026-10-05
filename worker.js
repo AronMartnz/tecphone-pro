@@ -352,8 +352,12 @@ async function restoreBackup(env, backupId) {
 const appWorker = {
   async fetch(request,env,ctx) {
     let response;
-    if(['POST','PUT','PATCH'].includes(request.method) && (await request.clone().arrayBuffer()).byteLength>1000000)response=error('La solicitud supera el tamaño permitido.',413);
-    else response=await appWorker.handleRequest(request,env,ctx);
+    if(['POST','PUT','PATCH'].includes(request.method)&&request.body){
+      const reader=request.body.getReader(),chunks=[];let size=0;
+      while(true){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>1000000){await reader.cancel();response=error('La solicitud supera el tamaño permitido.',413);break;}chunks.push(value);}
+      if(!response){const body=new Uint8Array(size);let offset=0;for(const chunk of chunks){body.set(chunk,offset);offset+=chunk.byteLength;}request=new Request(request,{body});}
+    }
+    if(!response)response=await appWorker.handleRequest(request,env,ctx);
     const headers=new Headers(response.headers);for(const [name,value]of Object.entries(securityHeaders))headers.set(name,value);
     return new Response(response.body,{status:response.status,statusText:response.statusText,headers});
   },
@@ -492,3 +496,4 @@ async function applyProviderDecision(env, local, decision) {
 }
 
 export default appWorker;
+
