@@ -363,7 +363,7 @@ async function restoreBackup(env, backupId) {
     env.DB.prepare('DELETE FROM clients')
   ];
   for(const table of backupOrder) {
-    const rows=target.tables[table];
+    const rows=target.tables[table]??[];
     const fields=backupSchemas[table];
     if(rows.length) statements.push(env.DB.prepare(`INSERT INTO ${table} (${fields.join(',')}) SELECT ${fields.map(field=>"json_extract(value,'$."+field+"')").join(',')} FROM json_each(?)`).bind(JSON.stringify(rows)));
   }
