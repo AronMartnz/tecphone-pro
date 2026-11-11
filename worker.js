@@ -355,6 +355,8 @@ async function restoreBackup(env, backupId) {
   const statements=[
     env.DB.prepare("INSERT INTO app_backups (label,kind,counts_json,snapshot_json,created_at) SELECT CASE WHEN snapshot=? THEN ? ELSE NULL END,'safety',?,snapshot,? FROM ("+snapshotSql+")").bind(current.snapshot,safetyLabel,JSON.stringify(current.counts),timestamp),
     env.DB.prepare('DELETE FROM payments'),
+    env.DB.prepare('DELETE FROM job_intake_signatures'),
+    env.DB.prepare('DELETE FROM expenses'),
     env.DB.prepare('DELETE FROM jobs'),
     env.DB.prepare('DELETE FROM projects'),
     env.DB.prepare('DELETE FROM inventory'),
