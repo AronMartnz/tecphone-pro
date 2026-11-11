@@ -7,13 +7,16 @@ const { reviewPayment, recoverPreference } = paymentReview;
 const { reconcile } = paymentPolicy;
 import validation from './validation.cjs';
 const { validateWrite } = validation;
+import intakeSignature from './intake-signature.cjs';
+const { validSignatureJson } = intakeSignature;
 
 const resources = {
   clients: { fields: ['name','phone','email','address','notes'], required: ['name'], searchable: ['name','phone','email','address','notes'] },
   jobs: { fields: ['title','client_id','type','status','priority','description','amount','due_date'], required: ['title'], searchable: ['title','type','status','priority','description','due_date'] },
   projects: { fields: ['name','client_id','status','progress','budget','notes'], required: ['name'], searchable: ['name','status','notes'] },
   inventory: { fields: ['name','sku','quantity','min_quantity','unit_cost'], required: ['name'], searchable: ['name','sku'] },
-  payments: { fields: ['job_id','client_id','description','amount','method','status','paid_at'], required: ['description','amount'], searchable: ['description','method','status','paid_at'] }
+  payments: { fields: ['job_id','client_id','description','amount','method','status','paid_at'], required: ['description','amount'], searchable: ['description','method','status','paid_at'] },
+  expenses: { fields: ['description','category','amount','incurred_at','job_id','notes'], required: ['description','amount'], searchable: ['description','category','incurred_at','notes'] }
 };
 
 const json = (body, status = 200) => Response.json(body, { status, headers: { 'Cache-Control': 'no-store' } });
@@ -95,9 +98,10 @@ async function handleCollection(request, env, table, schema, id) {
   if (!id && request.method === 'GET') {
     const q = new URL(request.url).searchParams.get('q')?.trim();
     const joins = ['jobs','projects'].includes(table) ? ' LEFT JOIN clients ON clients.id='+table+'.client_id'
-      : table === 'payments' ? ' LEFT JOIN clients ON clients.id=payments.client_id LEFT JOIN jobs ON jobs.id=payments.job_id' : '';
-    const extra = ['jobs','projects'].includes(table) ? ', clients.name AS client_name'
-      : table === 'payments' ? ', clients.name AS client_name, clients.phone AS client_phone, jobs.title AS job_title' : '';
+      : ['payments','expenses'].includes(table) ? ' LEFT JOIN clients ON clients.id='+table+'.client_id LEFT JOIN jobs ON jobs.id='+table+'.job_id' : '';
+    const extra = ['jobs','projects'].includes(table) ? ', clients.name AS client_name'+(table==='jobs'?', EXISTS(SELECT 1 FROM job_intake_signatures s WHERE s.job_id=jobs.id) AS has_intake_signature':'')
+      : table === 'payments' ? ', clients.name AS client_name, clients.phone AS client_phone, jobs.title AS job_title'
+      : table === 'expenses' ? ', jobs.title AS job_title' : '';
     const where = q ? ` WHERE ${schema.searchable.map(field => `CAST(${table}.${field} AS TEXT) LIKE ?`).join(' OR ')}` : '';
     const values = q ? schema.searchable.map(() => `%${q}%`) : [];
     const rows = await env.DB.prepare(`SELECT ${table}.*${extra} FROM ${table}${joins}${where} ORDER BY ${table}.id DESC`).bind(...values).all();
@@ -151,32 +155,56 @@ function chileMonthKey(value = new Date()) {
   return `${parts.find(part => part.type === 'year').value}-${parts.find(part => part.type === 'month').value}`;
 }
 
+async function intakeRoute(request, env, jobId) {
+  const job=await env.DB.prepare('SELECT id FROM jobs WHERE id=?').bind(jobId).first();
+  if(!job)return error('Orden no encontrada.',404);
+  if(request.method==='GET'){
+    const rows=await env.DB.prepare('SELECT id,job_id,signer_name,signature_json,condition_notes,signed_at FROM job_intake_signatures WHERE job_id=? ORDER BY id DESC LIMIT 5').bind(jobId).all();
+    return json(rows.results||[]);
+  }
+  if(request.method!=='POST')return error('Método no permitido.',405);
+  let body;try{body=await request.json()}catch{return error('El cuerpo debe ser JSON válido.')}
+  if(body?.consent!==true)return error('Se requiere consentimiento explícito para registrar la firma.');
+  const name=typeof body.signer_name==='string'?body.signer_name.trim():'';
+  const notes=typeof body.condition_notes==='string'?body.condition_notes.trim():'';
+  if(!name||name.length>120||notes.length>2000||!validSignatureJson(body.signature_json))return error('La firma, el nombre o las observaciones no son válidos.');
+  const count=await env.DB.prepare('SELECT count(*) AS n FROM job_intake_signatures WHERE job_id=?').bind(jobId).first();
+  if(count.n>=5)return error('Esta orden alcanzó el máximo de registros de recepción.',409);
+  const signedAt=new Date().toISOString();
+  const result=await env.DB.prepare('INSERT INTO job_intake_signatures (job_id,signer_name,signature_json,condition_notes,signed_at) VALUES (?,?,?,?,?)').bind(jobId,name,body.signature_json,notes,signedAt).run();
+  return json({id:result.meta.last_row_id,job_id:jobId,signer_name:name,signature_json:body.signature_json,condition_notes:notes,signed_at:signedAt},201);
+}
+
 async function incomeReport(env, request) {
   const month = new URL(request.url).searchParams.get('month') || 'all';
   if (month !== 'all' && !/^[0-9]{4}-(0[1-9]|1[0-2])$/.test(month)) return error('El mes seleccionado no es válido.');
   const filter = month === 'all' ? '' : " AND substr(COALESCE(p.paid_at,''),1,7)=?";
   const params = month === 'all' ? [] : [month];
-  const [summary, rows] = await Promise.all([
+  const expenseFilter=month==='all'?'':" WHERE substr(COALESCE(incurred_at,''),1,7)=?";
+  const [summary, rows, expenseSummary] = await Promise.all([
     env.DB.prepare(`SELECT COALESCE(sum(p.amount),0) AS total, count(*) AS count FROM payments p WHERE p.status='Pagado'${filter}`).bind(...params).first(),
     env.DB.prepare(`SELECT p.*, clients.name AS client_name, jobs.title AS job_title
       FROM payments p LEFT JOIN clients ON clients.id=p.client_id LEFT JOIN jobs ON jobs.id=p.job_id
       WHERE p.status='Pagado'${filter}
       ORDER BY CASE WHEN p.paid_at='' THEN 1 ELSE 0 END, p.paid_at DESC, p.id DESC`).bind(...params).all()
+    env.DB.prepare(`SELECT COALESCE(sum(amount),0) AS total, count(*) AS count FROM expenses${expenseFilter}`).bind(...params).first()
   ]);
-  return json({ month, total: Number(summary.total) || 0, count: Number(summary.count) || 0, payments: rows.results || [] });
+  const expenses=Number(expenseSummary.total)||0,total=Number(summary.total)||0;
+  return json({ month, total, count: Number(summary.count) || 0, expenses, expenseCount:Number(expenseSummary.count)||0, profit:total-expenses, payments: rows.results || [] });
 }
 
 async function dashboard(env) {
-  const [clients, openJobs, activeProjects, lowStock, income, pendingPayments, recentJobs] = await Promise.all([
+  const [clients, openJobs, activeProjects, lowStock, income, expenses, pendingPayments, recentJobs] = await Promise.all([
     env.DB.prepare('SELECT count(*) AS n FROM clients').first(),
     env.DB.prepare("SELECT count(*) AS n FROM jobs WHERE status NOT IN ('Completado','Cancelado')").first(),
     env.DB.prepare("SELECT count(*) AS n FROM projects WHERE status='Activo'").first(),
     env.DB.prepare('SELECT count(*) AS n FROM inventory WHERE quantity <= min_quantity').first(),
     env.DB.prepare("SELECT COALESCE(sum(amount),0) AS n FROM payments WHERE status='Pagado' AND substr(COALESCE(paid_at,''),1,7)=?").bind(chileMonthKey()).first(),
+    env.DB.prepare("SELECT COALESCE(sum(amount),0) AS n FROM expenses WHERE substr(COALESCE(incurred_at,''),1,7)=?").bind(chileMonthKey()).first(),
     env.DB.prepare("SELECT COALESCE(sum(amount),0) AS n FROM payments WHERE status='Pendiente'").first(),
     env.DB.prepare('SELECT jobs.*, clients.name AS client_name FROM jobs LEFT JOIN clients ON clients.id=jobs.client_id ORDER BY jobs.id DESC LIMIT 5').all()
   ]);
-  return json({ clients: clients.n, openJobs: openJobs.n, activeProjects: activeProjects.n, lowStock: lowStock.n, income: income.n, pendingPayments: pendingPayments.n, recentJobs: recentJobs.results });
+  return json({ clients: clients.n, openJobs: openJobs.n, activeProjects: activeProjects.n, lowStock: lowStock.n, income: income.n, expenses: expenses.n, profit: income.n-expenses.n, pendingPayments: pendingPayments.n, recentJobs: recentJobs.results });
 }
 
 const encoder = new TextEncoder();
@@ -458,7 +486,8 @@ const appWorker = {
           return json({ message:'Enlace verificado y recuperado. No se creó un cobro nuevo.' });
         } catch (cause) { return error(cause.status ? cause.message : 'No se pudo comprobar Mercado Pago. El pago permanece sin cambios.', cause.status || 502); }
       }
-      const match = url.pathname.match(/^\/api\/(clients|jobs|projects|inventory|payments)(?:\/(\d+))?$/);
+      const intakeMatch=url.pathname.match(/^\/api\/jobs\/(\d+)\/intake$/); if(intakeMatch)return await intakeRoute(request,env,Number(intakeMatch[1]));
+      const match = url.pathname.match(/^\/api\/(clients|jobs|projects|inventory|payments|expenses)(?:\/(\d+))?$/);
       if (match) return await handleCollection(request, env, match[1], resources[match[1]], match[2] ? Number(match[2]) : null);
       if (url.pathname.startsWith('/api/')) return error('Ruta API no encontrada.', 404);
       return env.ASSETS.fetch(request);
