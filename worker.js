@@ -186,7 +186,7 @@ async function incomeReport(env, request) {
     env.DB.prepare(`SELECT p.*, clients.name AS client_name, jobs.title AS job_title
       FROM payments p LEFT JOIN clients ON clients.id=p.client_id LEFT JOIN jobs ON jobs.id=p.job_id
       WHERE p.status='Pagado'${filter}
-      ORDER BY CASE WHEN p.paid_at='' THEN 1 ELSE 0 END, p.paid_at DESC, p.id DESC`).bind(...params).all()
+      ORDER BY CASE WHEN p.paid_at='' THEN 1 ELSE 0 END, p.paid_at DESC, p.id DESC`).bind(...params).all(),
     env.DB.prepare(`SELECT COALESCE(sum(amount),0) AS total, count(*) AS count FROM expenses${expenseFilter}`).bind(...params).first()
   ]);
   const expenses=Number(expenseSummary.total)||0,total=Number(summary.total)||0;
