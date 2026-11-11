@@ -98,7 +98,7 @@ async function handleCollection(request, env, table, schema, id) {
   if (!id && request.method === 'GET') {
     const q = new URL(request.url).searchParams.get('q')?.trim();
     const joins = ['jobs','projects'].includes(table) ? ' LEFT JOIN clients ON clients.id='+table+'.client_id'
-      : ['payments','expenses'].includes(table) ? ' LEFT JOIN clients ON clients.id='+table+'.client_id LEFT JOIN jobs ON jobs.id='+table+'.job_id' : '';
+      : table === 'payments' ? ' LEFT JOIN clients ON clients.id=payments.client_id LEFT JOIN jobs ON jobs.id=payments.job_id' : table === 'expenses' ? ' LEFT JOIN jobs ON jobs.id=expenses.job_id' : '';
     const extra = ['jobs','projects'].includes(table) ? ', clients.name AS client_name'+(table==='jobs'?', EXISTS(SELECT 1 FROM job_intake_signatures s WHERE s.job_id=jobs.id) AS has_intake_signature':'')
       : table === 'payments' ? ', clients.name AS client_name, clients.phone AS client_phone, jobs.title AS job_title'
       : table === 'expenses' ? ', jobs.title AS job_title' : '';
