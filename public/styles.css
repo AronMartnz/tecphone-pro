@@ -110,3 +110,30 @@ html[data-theme="light"] .backup-schedule-row{background:#f8f9fc}
 .payment-review-dialog{width:min(620px,calc(100vw - 24px));max-height:90vh;overflow:auto;padding:22px;border:1px solid var(--line);border-radius:16px;background:var(--panel);color:var(--text);box-shadow:0 22px 80px #0006}.review-summary,.review-message,.review-attempts{margin:16px 0;overflow-wrap:anywhere}.review-attempt-list{display:grid;gap:10px}.review-attempt-list article{display:grid;gap:5px;padding:12px;border:1px solid var(--line);border-radius:10px}.review-recovery{padding:14px;border:1px solid var(--line);border-radius:10px}.review-recovery[hidden]{display:none}.review-recovery p{font-size:13px;line-height:1.5}.mp-review{white-space:nowrap}
 
 .payments-table-wrap .payment-record-row .small-action.mp-review,.small-action.mp-review{width:auto;height:auto;padding:8px 10px}.payment-review-dialog::backdrop{background:#0006}
+
+/* Tarjetas compactas en móvil para clientes, órdenes y gastos */
+@media(max-width:760px){
+.clients-table-wrap,.jobs-table-wrap,.expenses-table-wrap{overflow:visible;margin:0!important}
+.clients-table-wrap table,.jobs-table-wrap table,.expenses-table-wrap table{min-width:0!important;width:100%;white-space:normal;border-collapse:separate;border-spacing:0}
+.clients-table-wrap thead,.jobs-table-wrap thead,.expenses-table-wrap thead{display:none}
+.clients-table-wrap tbody,.jobs-table-wrap tbody,.expenses-table-wrap tbody{display:grid;gap:11px}
+.clients-table-wrap .payment-record-row,.jobs-table-wrap .payment-record-row,.expenses-table-wrap .payment-record-row{display:block;min-width:0;padding:13px 14px;border:1px solid var(--line);border-radius:14px;background:var(--panel);box-shadow:0 5px 18px #00000012}
+.clients-table-wrap .payment-record-row td,.jobs-table-wrap .payment-record-row td,.expenses-table-wrap .payment-record-row td{display:flex;align-items:center;gap:10px;min-width:0;padding:6px 0;border:0;white-space:normal;text-align:left;overflow-wrap:anywhere;font-size:11px}
+.clients-table-wrap .payment-record-row td::before,.jobs-table-wrap .payment-record-row td::before,.expenses-table-wrap .payment-record-row td::before{content:attr(data-label);flex:0 0 86px;color:var(--muted);font-size:10px;font-weight:500}
+.clients-table-wrap .payment-record-row td:first-child,.jobs-table-wrap .payment-record-row td:first-child,.expenses-table-wrap .payment-record-row td:first-child{display:block;padding:0 0 4px;color:var(--text);font-size:14px;font-weight:700}
+.clients-table-wrap .payment-record-row td:first-child::before,.jobs-table-wrap .payment-record-row td:first-child::before,.expenses-table-wrap .payment-record-row td:first-child::before{display:block;margin-bottom:4px;font-size:9px;letter-spacing:.6px;text-transform:uppercase}
+.clients-table-wrap .payment-record-row td:last-child,.jobs-table-wrap .payment-record-row td:last-child,.expenses-table-wrap .payment-record-row td:last-child{display:flex;flex-wrap:wrap;gap:7px;padding-top:11px;margin-top:5px;border-top:1px solid var(--line)}
+.clients-table-wrap .payment-record-row td:last-child::before,.jobs-table-wrap .payment-record-row td:last-child::before,.expenses-table-wrap .payment-record-row td:last-child::before{flex-basis:100%}
+.clients-table-wrap .payment-record-row .small-action,.jobs-table-wrap .payment-record-row .small-action,.expenses-table-wrap .payment-record-row .small-action{width:36px;height:36px;margin:0;border-radius:9px}
+}
+.intake-dialog{width:min(640px,calc(100% - 24px));max-height:90vh;overflow:auto;padding:22px;border:1px solid var(--line);border-radius:16px;background:var(--panel);color:var(--text);box-shadow:0 22px 80px #0006}
+.intake-dialog::backdrop{background:#0007}
+.intake-note{padding:11px 13px;border-radius:9px;background:var(--panel2);color:var(--muted);font-size:12px;line-height:1.5}
+.intake-dialog form{display:grid;gap:13px}
+.intake-dialog canvas{display:block;width:100%;height:150px;touch-action:none;border:1px dashed var(--line);border-radius:10px;background:var(--panel2)}
+.intake-dialog .intake-history-item{display:grid;gap:6px;padding:12px;margin:9px 0;border:1px solid var(--line);border-radius:10px}
+.intake-history-item time{color:var(--muted);font-size:11px}.intake-history-item p{margin:0;color:var(--muted);font-size:12px;white-space:pre-wrap}
+.intake-dialog .saved-signature{width:100%;height:70px;border:0;background:transparent}
+.intake-consent{display:flex;align-items:flex-start;gap:9px;font-size:12px;line-height:1.5;color:var(--muted)}
+.intake-consent input{margin-top:3px}
+@media(max-width:760px){.income-summary-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.intake-dialog{padding:17px}.intake-dialog canvas{height:130px}}

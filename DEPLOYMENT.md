@@ -8,17 +8,21 @@ Usa Node 24 y las dependencias de package-lock.json: `npm ci`, `npm run check:sy
 
 Crea un Worker y D1 de pruebas con nombres distintos de producción. Su configuración debe apuntar exclusivamente a la base de pruebas; copia las migraciones, nunca datos reales ni credenciales productivas. Configura APP_SESSION_SECRET y APP_SETUP_KEY propios. Introduce las credenciales de Mercado Pago de pruebas como secretos del Worker y registra el webhook en la URL de pruebas. Las descargas solo se habilitan si hay un bucket R2 asociado.
 
-Prueba instalación limpia, login/logout (la cookie anterior debe dejar de funcionar), CRUD y desasignación, búsqueda rápida, ingresos, creación y edición de proyectos con sus pagos, PWA actualizada y carcasa offline. Los datos necesitan conexión; la PWA no ofrece escritura offline.
+Prueba instalación limpia, login/logout (la cookie anterior debe dejar de funcionar), CRUD y desasignación, búsqueda rápida, ingresos/gastos y utilidad estimada, recepción firmada de órdenes, creación y edición de proyectos con sus pagos, PWA actualizada y carcasa offline. Los datos necesitan conexión; la PWA no ofrece escritura offline.
 
 Con Mercado Pago sandbox, prueba preferencia, importe bloqueado, aprobación firmada, intento rechazado, reembolso completo/parcial, duplicación de notificaciones y recuperación de una preferencia existente. No uses medios de pago ni tokens productivos para estas pruebas. Una creación con resultado incierto no debe reintentarse a ciegas.
 
 ## Copia previa y reversión
 
-Antes de publicar, exporta D1 completo desde Cloudflare a un archivo SQL fuera de la base. Esa exportación conserva cuenta, sesiones, respaldos y datos de negocio. La exportación JSON de la aplicación contiene solo clientes, órdenes, proyectos, inventario y pagos. Guarda el SQL y los JSON en una ubicación privada externa y verifica su restauración en otra D1 de pruebas. No los incluyas en Git ni en artefactos públicos.
+Antes de publicar, exporta D1 completo desde Cloudflare a un archivo SQL fuera de la base. Esa exportación conserva cuenta, sesiones, respaldos y datos de negocio. La exportación JSON de la aplicación contiene clientes, órdenes, proyectos, inventario, pagos, gastos y registros de recepción firmados. Guarda el SQL y los JSON en una ubicación privada externa y verifica su restauración en otra D1 de pruebas. No los incluyas en Git ni en artefactos públicos.
 
-Las copias JSON aceptan como máximo 2.500 registros y 850.000 bytes y validan campos y asociaciones. La captura lee todas las tablas en una única consulta. Al restaurar, si el estado cambia entre la lectura y la transacción, la operación falla y se conserva todo; la copia previa y la sustitución se confirman juntas. Los pagos de Mercado Pago restaurados pasan a Revisión requerida para no sumar estados históricos sin conciliación.
+Las copias JSON aceptan como máximo 2.500 registros y 1.800.000 bytes y validan campos y asociaciones. La captura lee todas las tablas en una única consulta. Al restaurar, si el estado cambia entre la lectura y la transacción, la operación falla y se conserva todo; la copia previa y la sustitución se confirman juntas. Los pagos de Mercado Pago restaurados pasan a Revisión requerida para no sumar estados históricos sin conciliación.
 
 Identifica el commit, la versión activa de Worker y el punto de recuperación de D1 antes de publicar. En caso de regresión de código, vuelve a la versión anterior de Worker. No restaures la base de datos automáticamente al revertir código: podrías perder cambios hechos después de la publicación. Restaurar datos requiere revisar cobros y conservar una copia del estado actual.
+
+## Migración de gastos y recepción
+
+Aplica `migrations/0002_expenses_and_intake_signatures.sql` en una D1 de pruebas antes de publicar la versión que incorpora gastos y registros de recepción. La firma se guarda como trazos de lápiz junto con el nombre, observaciones y hora del servidor; requiere consentimiento en pantalla, es de solo anexado y admite hasta cinco registros por orden. Sirve como constancia operativa de recepción y estado descrito, sin garantizar validez legal.
 
 ## Producción
 

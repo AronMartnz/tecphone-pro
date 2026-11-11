@@ -6,6 +6,7 @@ const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
 const { validateWrite, chileMonthKey } = require('./validation.cjs');
+const { validSignatureJson } = require('./intake-signature.cjs');
 
 const envFile = path.join(__dirname, '.env');
 if (fs.existsSync(envFile)) for (const line of fs.readFileSync(envFile, 'utf8').split(/\r?\n/)) {
@@ -27,6 +28,11 @@ CREATE TABLE IF NOT EXISTS jobs (id INTEGER PRIMARY KEY, title TEXT NOT NULL, cl
 CREATE TABLE IF NOT EXISTS projects (id INTEGER PRIMARY KEY, name TEXT NOT NULL, client_id INTEGER REFERENCES clients(id) ON DELETE SET NULL, status TEXT DEFAULT 'Activo', progress INTEGER DEFAULT 0, budget REAL DEFAULT 0, notes TEXT DEFAULT '', created_at TEXT DEFAULT CURRENT_TIMESTAMP);
 CREATE TABLE IF NOT EXISTS inventory (id INTEGER PRIMARY KEY, name TEXT NOT NULL, sku TEXT DEFAULT '', quantity INTEGER DEFAULT 0, min_quantity INTEGER DEFAULT 2, unit_cost REAL DEFAULT 0, created_at TEXT DEFAULT CURRENT_TIMESTAMP);
 CREATE TABLE IF NOT EXISTS payments (id INTEGER PRIMARY KEY, job_id INTEGER REFERENCES jobs(id) ON DELETE SET NULL, client_id INTEGER REFERENCES clients(id) ON DELETE SET NULL, description TEXT NOT NULL, amount REAL NOT NULL DEFAULT 0, method TEXT DEFAULT 'Transferencia', status TEXT DEFAULT 'Pendiente', paid_at TEXT DEFAULT '', created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS expenses (id INTEGER PRIMARY KEY, description TEXT NOT NULL, category TEXT NOT NULL, amount INTEGER NOT NULL CHECK(amount >= 0), incurred_at TEXT NOT NULL DEFAULT '', job_id INTEGER REFERENCES jobs(id) ON DELETE SET NULL, notes TEXT NOT NULL DEFAULT '', created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+CREATE INDEX IF NOT EXISTS idx_expenses_incurred_at ON expenses(incurred_at);
+CREATE INDEX IF NOT EXISTS idx_expenses_job_id ON expenses(job_id);
+CREATE TABLE IF NOT EXISTS job_intake_signatures (id INTEGER PRIMARY KEY, job_id INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE, signer_name TEXT NOT NULL, signature_json TEXT NOT NULL, condition_notes TEXT NOT NULL DEFAULT '', signed_at TEXT NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+CREATE INDEX IF NOT EXISTS idx_job_intake_signatures_job_id ON job_intake_signatures(job_id,id);
 CREATE TABLE IF NOT EXISTS app_users (id INTEGER PRIMARY KEY CHECK(id=1), username TEXT NOT NULL UNIQUE, password_salt TEXT NOT NULL, password_hash TEXT NOT NULL, avatar_data_url TEXT NOT NULL DEFAULT '', session_version INTEGER NOT NULL DEFAULT 1, created_at TEXT DEFAULT CURRENT_TIMESTAMP);
 CREATE TABLE IF NOT EXISTS auth_attempts (key TEXT PRIMARY KEY, window_started_at INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, locked_until INTEGER NOT NULL DEFAULT 0);
 `);
@@ -260,7 +266,8 @@ const resources = {
   jobs: { fields: ['title','client_id','type','status','priority','description','amount','due_date'], required: ['title'] },
   projects: { fields: ['name','client_id','status','progress','budget','notes'], required: ['name'] },
   inventory: { fields: ['name','sku','quantity','min_quantity','unit_cost'], required: ['name'] },
-  payments: { fields: ['job_id','client_id','description','amount','method','status','paid_at'], required: ['description','amount'] }
+  payments: { fields: ['job_id','client_id','description','amount','method','status','paid_at'], required: ['description','amount'] },
+  expenses: { fields: ['description','category','amount','incurred_at','job_id','notes'], required: ['description','category','amount'] }
 };
 for (const [table, schema] of Object.entries(resources)) {
   app.get(`/api/${table}`, (req,res) => {
@@ -268,8 +275,11 @@ for (const [table, schema] of Object.entries(resources)) {
     const cols = schema.fields.filter(f => !f.endsWith('_id') && !['amount','budget','quantity','progress','min_quantity','unit_cost'].includes(f));
     const where = q ? `WHERE ${cols.map(f=>`CAST(${table}.${f} AS TEXT) LIKE @q`).join(' OR ')}` : '';
     const joins = ['jobs','projects'].includes(table) ? ' LEFT JOIN clients ON clients.id = '+table+'.client_id'
-      : table === 'payments' ? ' LEFT JOIN clients ON clients.id = payments.client_id LEFT JOIN jobs ON jobs.id = payments.job_id' : '';
-    const extras = ['jobs','projects'].includes(table) ? ', clients.name AS client_name'
+      : table === 'payments' ? ' LEFT JOIN clients ON clients.id = payments.client_id LEFT JOIN jobs ON jobs.id = payments.job_id'
+      : table === 'expenses' ? ' LEFT JOIN jobs ON jobs.id = expenses.job_id' : '';
+    const extras = table === 'jobs' ? ', clients.name AS client_name, EXISTS(SELECT 1 FROM job_intake_signatures s WHERE s.job_id=jobs.id) AS has_intake_signature'
+      : table === 'projects' ? ', clients.name AS client_name'
+      : table === 'expenses' ? ', jobs.title AS job_title'
       : table === 'payments' ? ', clients.name AS client_name, jobs.title AS job_title, payments.checkout_url, payments.provider' : '';
     res.json(db.prepare(`SELECT ${table}.*${extras} FROM ${table}${joins} ${where} ORDER BY ${table}.id DESC`).all(q ? {q:`%${q}%`} : {}));
   });
@@ -299,15 +309,42 @@ for (const [table, schema] of Object.entries(resources)) {
     result.changes ? res.status(204).end() : res.status(404).json({error:'Registro no encontrado.'});
   });
 }
-app.get('/api/dashboard', (req,res) => res.json({
-  clients: db.prepare('SELECT count(*) n FROM clients').get().n,
-  openJobs: db.prepare("SELECT count(*) n FROM jobs WHERE status NOT IN ('Completado','Cancelado')").get().n,
-  activeProjects: db.prepare("SELECT count(*) n FROM projects WHERE status='Activo'").get().n,
-  lowStock: db.prepare('SELECT count(*) n FROM inventory WHERE quantity <= min_quantity').get().n,
-  income: db.prepare("SELECT COALESCE(sum(amount),0) n FROM payments WHERE status='Pagado' AND substr(COALESCE(paid_at,''),1,7)=?").get(chileMonthKey()).n,
-  pendingPayments: db.prepare("SELECT COALESCE(sum(amount),0) n FROM payments WHERE status='Pendiente'").get().n,
-  recentJobs: db.prepare('SELECT jobs.*, clients.name client_name FROM jobs LEFT JOIN clients ON clients.id=jobs.client_id ORDER BY jobs.id DESC LIMIT 5').all()
-}));
+app.get('/api/jobs/:id/intake', (req,res) => {
+  const job=db.prepare('SELECT id FROM jobs WHERE id=?').get(req.params.id);
+  if(!job)return res.status(404).json({error:'Orden no encontrada.'});
+  const entries=db.prepare('SELECT id,job_id,signer_name,signature_json,condition_notes,signed_at FROM job_intake_signatures WHERE job_id=? ORDER BY id DESC LIMIT 5').all(req.params.id);
+  res.set('Cache-Control','no-store').json({entries});
+});
+app.post('/api/jobs/:id/intake', (req,res) => {
+  const job=db.prepare('SELECT id FROM jobs WHERE id=?').get(req.params.id);
+  if(!job)return res.status(404).json({error:'Orden no encontrada.'});
+  const body=req.body||{};
+  const signerName=typeof body.signer_name==='string'?body.signer_name.trim():'';
+  const conditionNotes=typeof body.condition_notes==='string'?body.condition_notes.trim():'';
+  if(!signerName||signerName.length>120)return res.status(400).json({error:'Indica el nombre de quien entrega el equipo (máximo 120 caracteres).'});
+  if(conditionNotes.length>2000)return res.status(400).json({error:'Las observaciones no pueden superar 2.000 caracteres.'});
+  if(body.consent!==true)return res.status(400).json({error:'Confirma que la persona autoriza registrar esta constancia.'});
+  if(!validSignatureJson(body.signature_json))return res.status(400).json({error:'La firma no es válida o supera el tamaño permitido.'});
+  const count=db.prepare('SELECT count(*) n FROM job_intake_signatures WHERE job_id=?').get(req.params.id).n;
+  if(count>=5)return res.status(409).json({error:'Esta orden ya tiene el máximo de cinco constancias de recepción.'});
+  const signedAt=new Date().toISOString();
+  const result=db.prepare('INSERT INTO job_intake_signatures(job_id,signer_name,signature_json,condition_notes,signed_at) VALUES (?,?,?,?,?)').run(req.params.id,signerName,body.signature_json,conditionNotes,signedAt);
+  res.status(201).set('Cache-Control','no-store').json({id:result.lastInsertRowid,job_id:Number(req.params.id),signer_name:signerName,signature_json:body.signature_json,condition_notes:conditionNotes,signed_at:signedAt});
+});
+app.get('/api/dashboard', (req,res) => {
+  const month=chileMonthKey();
+  const income=Number(db.prepare("SELECT COALESCE(sum(amount),0) n FROM payments WHERE status='Pagado' AND substr(COALESCE(paid_at,''),1,7)=?").get(month).n)||0;
+  const expenses=Number(db.prepare("SELECT COALESCE(sum(amount),0) n FROM expenses WHERE substr(COALESCE(incurred_at,''),1,7)=?").get(month).n)||0;
+  res.json({
+    clients: db.prepare('SELECT count(*) n FROM clients').get().n,
+    openJobs: db.prepare("SELECT count(*) n FROM jobs WHERE status NOT IN ('Completado','Cancelado')").get().n,
+    activeProjects: db.prepare("SELECT count(*) n FROM projects WHERE status='Activo'").get().n,
+    lowStock: db.prepare('SELECT count(*) n FROM inventory WHERE quantity <= min_quantity').get().n,
+    income, expenses, profit: income-expenses,
+    pendingPayments: db.prepare("SELECT COALESCE(sum(amount),0) n FROM payments WHERE status='Pendiente'").get().n,
+    recentJobs: db.prepare('SELECT jobs.*, clients.name client_name FROM jobs LEFT JOIN clients ON clients.id=jobs.client_id ORDER BY jobs.id DESC LIMIT 5').all()
+  });
+});
 app.get('/api/health', (req,res)=>res.json({ok:true}));
 app.get('/api/income', (req,res)=>{
   const month = req.query.month || 'all';
@@ -316,7 +353,10 @@ app.get('/api/income', (req,res)=>{
   const params = month === 'all' ? [] : [month];
   const summary = db.prepare(`SELECT COALESCE(sum(p.amount),0) AS total, count(*) AS count FROM payments p WHERE p.status='Pagado'${filter}`).get(...params);
   const payments = db.prepare(`SELECT p.*, clients.name AS client_name, jobs.title AS job_title FROM payments p LEFT JOIN clients ON clients.id=p.client_id LEFT JOIN jobs ON jobs.id=p.job_id WHERE p.status='Pagado'${filter} ORDER BY CASE WHEN p.paid_at='' THEN 1 ELSE 0 END, p.paid_at DESC, p.id DESC`).all(...params);
-  res.set('Cache-Control','no-store').json({month,total:Number(summary.total)||0,count:Number(summary.count)||0,payments});
+  const expenseFilter = month === 'all' ? '' : " WHERE substr(COALESCE(incurred_at,''),1,7)=?";
+  const expenses = db.prepare(`SELECT COALESCE(sum(amount),0) AS total,count(*) AS count FROM expenses${expenseFilter}`).get(...params);
+  const expensesTotal=Number(expenses.total)||0;
+  res.set('Cache-Control','no-store').json({month,total:Number(summary.total)||0,count:Number(summary.count)||0,payments,expensesTotal,expenseCount:Number(expenses.count)||0,profit:(Number(summary.total)||0)-expensesTotal});
 });
 app.use('/api', (req,res)=>res.status(404).json({error:'Ruta API no encontrada.'}));
 app.use('/api', (err,req,res,next) => { console.error(err); res.status(400).json({error:'No se pudo procesar la solicitud.'}); });
