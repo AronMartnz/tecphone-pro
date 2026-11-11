@@ -26,7 +26,7 @@ Publica primero la versión validada en pruebas. Verifica base/bucket, migracion
 
 ## Instaladores y descargas
 
-Los workflows compilan Windows, macOS y Linux desde PR y producen artefactos para revisar. Android genera un APK debug de pruebas y no lo sube a una release productiva. La distribución Android final necesita firma de publicación y una prueba en dispositivo; la de escritorio requiere probar instalación y sesión persistente y decidir certificados de firma. Los instaladores abren la URL cloud de producción.
+Los workflows compilan Windows, macOS y Linux desde PR y producen artefactos para revisar. Android genera APKs debug de prueba separados para arm64-v8a y armeabi-v7a, y desactiva tráfico HTTP sin cifrar. Estos APKs siguen siendo depurables y no son versiones de producción. Para publicar Android hay que compilar en modo release, configurar el keystore privado como secreto de GitHub, verificar la firma y probar en un dispositivo. La distribución Android final necesita firma de publicación y una prueba en dispositivo; la de escritorio requiere probar instalación y sesión persistente y decidir certificados de firma. Los instaladores abren la URL cloud de producción.
 
 No publiques un enlace de descarga hasta que el paquete y su hash estén verificados y el objeto R2 esperado exista. Crear una release de GitHub no copia automáticamente los paquetes a R2. Cargo.lock está versionado y Rust está fijado en 1.99.0. Las compilaciones verifican el grafo bloqueado y fallan si modifican Cargo.lock. Los cambios de dependencias deben revisarse en una rama antes de publicar.
 
