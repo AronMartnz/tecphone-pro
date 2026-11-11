@@ -9,6 +9,7 @@ const schemas = {
   projects: { name: text(200, true), client_id: reference('clients'), status: choice('Activo', 'En pausa', 'Completado'), progress: integer(100), budget: integer(), notes: text(5000) },
   inventory: { name: text(200, true), sku: text(100), quantity: integer(), min_quantity: integer(), unit_cost: integer() },
   payments: { job_id: reference('jobs'), client_id: reference('clients'), description: text(200, true), amount: { ...integer(), required: true }, method: choice('Transferencia', 'Efectivo', 'Tarjeta', 'Otro', 'Mercado Pago'), status: choice('Pendiente', 'Pagado', 'Rechazado', 'Cancelado', 'Reembolsado'), paid_at: { kind: 'date' } },
+  expenses: { description: text(200, true), category: choice('Repuestos', 'Insumos', 'Herramientas', 'Transporte', 'Servicios', 'Arriendo', 'Otros'), amount: { ...integer(), required: true }, incurred_at: { kind: 'date' }, job_id: reference('jobs'), notes: text(2000) },
 };
 
 function validDate(value) {
