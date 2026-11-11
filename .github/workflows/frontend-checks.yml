@@ -23,11 +23,13 @@ jobs:
           node --check public/app.js
           node --check public/auth.js
           node --check public/payments.js
+          node --check public/intake-signature.js
           node --check public/sw.js
           node --check validation.cjs
           node --check payment-policy.cjs
           node --check payment-review.cjs
           node --check auth-policy.cjs
+          node --check intake-signature.cjs
           node --check backup-contract.cjs
       - name: Test frontend regressions
         run: node --test tests/frontend.test.cjs
