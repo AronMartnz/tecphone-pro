@@ -12,9 +12,10 @@ on:
       - 'public/sw.js'
       - 'src-tauri/**'
       - 'rust-toolchain.toml'
+      - 'scripts/disable-android-cleartext.py'
       - '.github/workflows/build-android.yml'
   pull_request:
-    paths: ['rust-toolchain.toml', 'src-tauri/**', 'package.json', 'package-lock.json', '.github/workflows/build-android.yml']
+    paths: ['rust-toolchain.toml', 'src-tauri/**', 'package.json', 'package-lock.json', 'scripts/disable-android-cleartext.py', '.github/workflows/build-android.yml']
   workflow_dispatch:
 
 permissions:
@@ -22,7 +23,7 @@ permissions:
 
 jobs:
   build:
-    name: Build Android test APK
+    name: Build Android test APKs
     runs-on: ubuntu-22.04
     steps:
       - name: Download project
@@ -54,40 +55,49 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '24'
+
       - name: Install locked tools
         run: npm ci
+
       - name: Verify locked Rust dependencies
         run: cargo metadata --locked --no-deps --format-version 1 --manifest-path src-tauri/Cargo.toml
 
       - name: Initialize Android project
         run: npm exec tauri -- android init --ci
 
+      - name: Disable cleartext HTTP
+        run: python3 scripts/disable-android-cleartext.py src-tauri/gen/android/app/src/main/AndroidManifest.xml
+
       - name: Generate app icons
         run: npm exec tauri -- icon public/android-launcher-icon.png --output src-tauri/icons
 
-      - name: Build debug-signed APK
-        run: npm exec tauri -- android build --apk --debug --ci
+      - name: Build split debug APKs for supported phone architectures
+        run: npm exec tauri -- android build --apk --debug --ci --target aarch64 --target armv7 --split-per-abi
 
       - name: Verify lock remains unchanged
         run: git diff --exit-code -- src-tauri/Cargo.lock
 
-      - name: Prepare APK
+      - name: Prepare APKs
         shell: bash
         run: |
-          apk="$(find src-tauri/gen/android/app/build/outputs/apk -type f -name '*.apk' | head -n 1)"
-          if [ -z "$apk" ]; then
-            echo "No APK was produced."
+          set -euo pipefail
+          mapfile -t apks < <(find src-tauri/gen/android/app/build/outputs/apk -type f -name '*.apk' -print | sort)
+          if [ ${#apks[@]} -eq 0 ]; then
+            echo "No APKs were produced."
             exit 1
           fi
-          cp "$apk" "$RUNNER_TEMP/ServiTec.Pro_1.0.4_android-test.apk"
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$RUNNER_TEMP/ServiTec.Pro_1.0.4_android-test.apk"
+          mkdir -p "$RUNNER_TEMP/android-apks"
+          for apk in "${apks[@]}"; do
+            name="$(basename "$apk")"
+            output="$RUNNER_TEMP/android-apks/ServiTec.Pro_1.0.4_android-test-$name"
+            cp "$apk" "$output"
+            "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$output"
+          done
 
-      - name: Save APK as a workflow artifact
+      - name: Save APKs as a workflow artifact
         uses: actions/upload-artifact@v4
         with:
           name: servitec-pro-android-test
-          path: ${{ runner.temp }}/ServiTec.Pro_1.0.4_android-test.apk
+          path: ${{ runner.temp }}/android-apks/*.apk
           if-no-files-found: error
           retention-days: 30
-
-
