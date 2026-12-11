@@ -966,7 +966,7 @@ app.put('/api/jobs/:id/intake', (req, res) => {
 
 app.get('/api/quotes', (req, res) => {
   const q = (req.query.q || '').trim();
-  const where = q ? 'WHERE (quotes.title LIKE @q OR quotes.description LIKE @q OR quotes.notes LIKE @q OR COALESCE(clients.name,"") LIKE @q)' : '';
+  const where = q ? "WHERE (quotes.title LIKE @q OR quotes.description LIKE @q OR quotes.notes LIKE @q OR COALESCE(clients.name,'') LIKE @q)" : '';
   res.json(db.prepare(`SELECT quotes.*, clients.name AS client_name, clients.phone AS client_phone, clients.email AS client_email, clients.address AS client_address
     FROM quotes LEFT JOIN clients ON clients.id = quotes.client_id ${where} ORDER BY quotes.id DESC`).all(q ? { q: `%${q}%` } : {}));
 });
