@@ -93,11 +93,16 @@ async function handleWebhook(request, env) {
 
 async function handleCollection(request, env, table, schema, id) {
   if (!id && request.method === 'GET') {
+    if (table === 'jobs') await ensureWorkshopTables(env);
     const q = new URL(request.url).searchParams.get('q')?.trim();
-    const joins = ['jobs','projects'].includes(table) ? ' LEFT JOIN clients ON clients.id='+table+'.client_id'
+    const joins = table === 'jobs'
+      ? ' LEFT JOIN clients ON clients.id=jobs.client_id LEFT JOIN job_intake ON job_intake.job_id=jobs.id'
+      : table === 'projects' ? ' LEFT JOIN clients ON clients.id=projects.client_id'
       : table === 'payments' ? ' LEFT JOIN clients ON clients.id=payments.client_id LEFT JOIN jobs ON jobs.id=payments.job_id' : '';
-    const extra = ['jobs','projects'].includes(table) ? ', clients.name AS client_name'
-      : table === 'payments' ? ', clients.name AS client_name, clients.phone AS client_phone, jobs.title AS job_title' : '';
+    const extra = table === 'jobs'
+      ? ", clients.name AS client_name, clients.phone AS client_phone, clients.email AS client_email, clients.address AS client_address, COALESCE(job_intake.device_model,'') AS device_model, COALESCE(job_intake.device_serial,'') AS device_serial, COALESCE(job_intake.accessories,'') AS accessories, COALESCE(job_intake.checklist_json,'[]') AS checklist_json, COALESCE(job_intake.warranty_days,30) AS warranty_days, COALESCE((SELECT sum(jp.quantity*jp.unit_cost) FROM job_parts jp WHERE jp.job_id=jobs.id),0) AS parts_cost, COALESCE((SELECT sum(jp.quantity) FROM job_parts jp WHERE jp.job_id=jobs.id),0) AS parts_count"
+      : table === 'projects' ? ', clients.name AS client_name'
+      : table === 'payments' ? ', clients.name AS client_name, clients.phone AS client_phone, clients.email AS client_email, clients.address AS client_address, jobs.title AS job_title' : '';
     const where = q ? ` WHERE ${schema.searchable.map(field => `CAST(${table}.${field} AS TEXT) LIKE ?`).join(' OR ')}` : '';
     const values = q ? schema.searchable.map(() => `%${q}%`) : [];
     const orderBy = table === 'payments'
@@ -155,31 +160,858 @@ function chileMonthKey(value = new Date()) {
 }
 
 async function incomeReport(env, request) {
+  await ensureWorkshopTables(env);
   const month = new URL(request.url).searchParams.get('month') || 'all';
   if (month !== 'all' && !/^[0-9]{4}-(0[1-9]|1[0-2])$/.test(month)) return error('El mes seleccionado no es válido.');
   const filter = month === 'all' ? '' : " AND substr(COALESCE(p.paid_at,''),1,7)=?";
+  const expFilter = month === 'all' ? '' : " WHERE substr(expense_date,1,7)=?";
   const params = month === 'all' ? [] : [month];
-  const [summary, rows] = await Promise.all([
+  const [summary, expSummary, rows, expenseRows] = await Promise.all([
     env.DB.prepare(`SELECT COALESCE(sum(p.amount),0) AS total, count(*) AS count FROM payments p WHERE p.status='Pagado'${filter}`).bind(...params).first(),
+    env.DB.prepare(`SELECT COALESCE(sum(amount),0) AS total, count(*) AS count FROM expenses${expFilter}`).bind(...params).first(),
     env.DB.prepare(`SELECT p.*, clients.name AS client_name, jobs.title AS job_title
       FROM payments p LEFT JOIN clients ON clients.id=p.client_id LEFT JOIN jobs ON jobs.id=p.job_id
       WHERE p.status='Pagado'${filter}
-      ORDER BY CASE WHEN p.paid_at='' THEN 1 ELSE 0 END, p.paid_at DESC, p.id DESC`).bind(...params).all()
+      ORDER BY CASE WHEN p.paid_at='' THEN 1 ELSE 0 END, p.paid_at DESC, p.id DESC`).bind(...params).all(),
+    env.DB.prepare(`SELECT * FROM expenses${expFilter} ORDER BY expense_date DESC, id DESC`).bind(...params).all()
   ]);
-  return json({ month, total: Number(summary.total) || 0, count: Number(summary.count) || 0, payments: rows.results || [] });
+  const total = Number(summary.total) || 0;
+  const expensesTotal = Number(expSummary.total) || 0;
+  return json({
+    month,
+    total,
+    count: Number(summary.count) || 0,
+    expensesTotal,
+    expensesCount: Number(expSummary.count) || 0,
+    netProfit: total - expensesTotal,
+    payments: rows.results || [],
+    expenses: expenseRows.results || []
+  });
 }
 
 async function dashboard(env) {
-  const [clients, openJobs, activeProjects, lowStock, income, pendingPayments, recentJobs] = await Promise.all([
+  await ensureWorkshopTables(env);
+  const month = chileMonthKey();
+  const [clients, openJobs, activeProjects, lowStock, income, expenses, pendingQuotes, pendingPayments, recentJobs] = await Promise.all([
     env.DB.prepare('SELECT count(*) AS n FROM clients').first(),
     env.DB.prepare("SELECT count(*) AS n FROM jobs WHERE status NOT IN ('Completado','Cancelado')").first(),
     env.DB.prepare("SELECT count(*) AS n FROM projects WHERE status='Activo'").first(),
     env.DB.prepare('SELECT count(*) AS n FROM inventory WHERE quantity <= min_quantity').first(),
-    env.DB.prepare("SELECT COALESCE(sum(amount),0) AS n FROM payments WHERE status='Pagado' AND substr(COALESCE(paid_at,''),1,7)=?").bind(chileMonthKey()).first(),
+    env.DB.prepare("SELECT COALESCE(sum(amount),0) AS n FROM payments WHERE status='Pagado' AND substr(COALESCE(paid_at,''),1,7)=?").bind(month).first(),
+    env.DB.prepare("SELECT COALESCE(sum(amount),0) AS n FROM expenses WHERE substr(expense_date,1,7)=?").bind(month).first(),
+    env.DB.prepare("SELECT count(*) AS n FROM quotes WHERE status IN ('Borrador','Enviada','Aprobada')").first(),
     env.DB.prepare("SELECT COALESCE(sum(amount),0) AS n FROM payments WHERE status='Pendiente'").first(),
     env.DB.prepare('SELECT jobs.*, clients.name AS client_name FROM jobs LEFT JOIN clients ON clients.id=jobs.client_id ORDER BY jobs.id DESC LIMIT 5').all()
   ]);
-  return json({ clients: clients.n, openJobs: openJobs.n, activeProjects: activeProjects.n, lowStock: lowStock.n, income: income.n, pendingPayments: pendingPayments.n, recentJobs: recentJobs.results });
+  const incomeVal = Number(income.n) || 0;
+  const expensesVal = Number(expenses.n) || 0;
+  return json({
+    clients: clients.n,
+    openJobs: openJobs.n,
+    activeProjects: activeProjects.n,
+    lowStock: lowStock.n,
+    income: incomeVal,
+    expenses: expensesVal,
+    netProfit: incomeVal - expensesVal,
+    pendingQuotes: pendingQuotes.n,
+    pendingPayments: pendingPayments.n,
+    recentJobs: recentJobs.results
+  });
+}
+
+const EXPENSE_CATEGORIES = ['Repuestos', 'Arriendo', 'Servicios', 'Herramientas', 'Traslado', 'Marketing', 'Otro'];
+const EXPENSE_METHODS = ['Transferencia', 'Efectivo', 'Tarjeta', 'Otro'];
+const QUOTE_TYPES = ['Técnico', 'Programación', 'Instalación', 'Mantención', 'Otro'];
+const QUOTE_STATUSES = ['Borrador', 'Enviada', 'Aprobada', 'Rechazada', 'Convertida'];
+const MAINT_CATEGORIES = ['Soporte', 'Mantención', 'Respaldo', 'Infraestructura', 'Otro'];
+const MAINT_METHODS = ['Transferencia', 'Efectivo', 'Tarjeta', 'Otro'];
+
+function validPeriod(value) {
+  return typeof value === 'string' && /^[0-9]{4}-(0[1-9]|1[0-2])$/.test(value);
+}
+function validIsoDate(value) {
+  if (value === '' || value === null || value === undefined) return true;
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith('0000-')) return false;
+  const d = new Date(value + 'T00:00:00Z');
+  return Number.isFinite(d.getTime()) && d.toISOString().slice(0, 10) === value;
+}
+function prevPeriod(period) {
+  const [y, m] = period.split('-').map(Number);
+  return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`;
+}
+function endOfMonthDate(period) {
+  const [y, m] = period.split('-').map(Number);
+  const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  return `${period}-${String(lastDay).padStart(2, '0')}`;
+}
+function sanitizeContract(row) {
+  if (!row) return null;
+  const { cf_api_token, ...safe } = row;
+  return { ...safe, cf_configured: Boolean(cf_api_token && cf_api_token.trim()) };
+}
+
+const workshopReadyDbs = new WeakSet();
+async function ensureWorkshopTables(env) {
+  if (workshopReadyDbs.has(env.DB)) return;
+  await env.DB.batch([
+    env.DB.prepare(`CREATE TABLE IF NOT EXISTS maintenance_contracts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      client_id INTEGER REFERENCES clients(id) ON DELETE SET NULL,
+      company_name TEXT NOT NULL,
+      contact_name TEXT NOT NULL DEFAULT '',
+      contact_phone TEXT NOT NULL DEFAULT '',
+      contact_email TEXT NOT NULL DEFAULT '',
+      plan_name TEXT NOT NULL DEFAULT 'Plan Integral',
+      monthly_fee INTEGER NOT NULL DEFAULT 0,
+      start_date TEXT NOT NULL DEFAULT '',
+      notes TEXT NOT NULL DEFAULT '',
+      cf_label TEXT NOT NULL DEFAULT '',
+      cf_description TEXT NOT NULL DEFAULT '',
+      cf_account_id TEXT NOT NULL DEFAULT '',
+      cf_worker_name TEXT NOT NULL DEFAULT '',
+      cf_d1_id TEXT NOT NULL DEFAULT '',
+      cf_api_token TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )`),
+    env.DB.prepare(`CREATE TABLE IF NOT EXISTS maintenance_interventions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      contract_id INTEGER NOT NULL REFERENCES maintenance_contracts(id) ON DELETE CASCADE,
+      work_date TEXT NOT NULL,
+      category TEXT NOT NULL DEFAULT 'Soporte',
+      description TEXT NOT NULL,
+      duration_minutes INTEGER NOT NULL DEFAULT 60,
+      backups_count INTEGER NOT NULL DEFAULT 0,
+      notes TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )`),
+    env.DB.prepare(`CREATE TABLE IF NOT EXISTS maintenance_charges (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      contract_id INTEGER NOT NULL REFERENCES maintenance_contracts(id) ON DELETE CASCADE,
+      period TEXT NOT NULL,
+      amount INTEGER NOT NULL DEFAULT 0,
+      due_date TEXT NOT NULL,
+      paid_amount INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'Pendiente',
+      notes TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE(contract_id, period)
+    )`),
+    env.DB.prepare(`CREATE TABLE IF NOT EXISTS maintenance_payments (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      charge_id INTEGER NOT NULL REFERENCES maintenance_charges(id) ON DELETE CASCADE,
+      contract_id INTEGER NOT NULL REFERENCES maintenance_contracts(id) ON DELETE CASCADE,
+      amount INTEGER NOT NULL DEFAULT 0,
+      method TEXT NOT NULL DEFAULT 'Transferencia',
+      paid_at TEXT NOT NULL,
+      notes TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )`),
+    env.DB.prepare(`CREATE TABLE IF NOT EXISTS maintenance_metrics (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      contract_id INTEGER NOT NULL REFERENCES maintenance_contracts(id) ON DELETE CASCADE,
+      period TEXT NOT NULL,
+      source TEXT NOT NULL DEFAULT 'manual',
+      requests INTEGER NOT NULL DEFAULT 0,
+      worker_errors INTEGER NOT NULL DEFAULT 0,
+      d1_rows_read INTEGER NOT NULL DEFAULT 0,
+      d1_rows_written INTEGER NOT NULL DEFAULT 0,
+      d1_read_queries INTEGER NOT NULL DEFAULT 0,
+      d1_write_queries INTEGER NOT NULL DEFAULT 0,
+      d1_storage_mb REAL NOT NULL DEFAULT 0,
+      days_collected INTEGER NOT NULL DEFAULT 0,
+      days_expected INTEGER NOT NULL DEFAULT 0,
+      last_measured_at TEXT NOT NULL DEFAULT '',
+      note TEXT NOT NULL DEFAULT '',
+      UNIQUE(contract_id, period)
+    )`),
+    env.DB.prepare(`CREATE TABLE IF NOT EXISTS expenses (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      description TEXT NOT NULL,
+      category TEXT NOT NULL DEFAULT 'Repuestos',
+      amount INTEGER NOT NULL DEFAULT 0,
+      expense_date TEXT NOT NULL,
+      method TEXT NOT NULL DEFAULT 'Transferencia',
+      notes TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )`),
+    env.DB.prepare(`CREATE TABLE IF NOT EXISTS job_parts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      job_id INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+      inventory_id INTEGER REFERENCES inventory(id) ON DELETE SET NULL,
+      part_name TEXT NOT NULL,
+      quantity INTEGER NOT NULL DEFAULT 1,
+      unit_cost INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )`),
+    env.DB.prepare(`CREATE TABLE IF NOT EXISTS job_intake (
+      job_id INTEGER PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
+      device_model TEXT NOT NULL DEFAULT '',
+      device_serial TEXT NOT NULL DEFAULT '',
+      accessories TEXT NOT NULL DEFAULT '',
+      checklist_json TEXT NOT NULL DEFAULT '[]',
+      warranty_days INTEGER NOT NULL DEFAULT 30,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )`),
+    env.DB.prepare(`CREATE TABLE IF NOT EXISTS quotes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      client_id INTEGER REFERENCES clients(id) ON DELETE SET NULL,
+      title TEXT NOT NULL,
+      type TEXT NOT NULL DEFAULT 'Técnico',
+      description TEXT NOT NULL DEFAULT '',
+      amount INTEGER NOT NULL DEFAULT 0,
+      valid_until TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'Borrador',
+      converted_target TEXT NOT NULL DEFAULT '',
+      notes TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )`)
+  ]);
+  workshopReadyDbs.add(env.DB);
+}
+
+async function parseJsonBody(request) {
+  try { return await request.json(); } catch { return null; }
+}
+
+async function handleMaintenance(request, env, url) {
+  await ensureWorkshopTables(env);
+  const path = url.pathname;
+  if (path === '/api/maintenance' && request.method === 'GET') {
+    const rawContracts = (await env.DB.prepare(`SELECT mc.*, c.name AS linked_client_name FROM maintenance_contracts mc LEFT JOIN clients c ON c.id = mc.client_id ORDER BY mc.company_name COLLATE NOCASE ASC, mc.id ASC`).all()).results || [];
+    const contracts = rawContracts.map(sanitizeContract);
+    const requestedId = Number(url.searchParams.get('contractId'));
+    const active = (Number.isSafeInteger(requestedId) && contracts.find(c => c.id === requestedId)) || contracts[0] || null;
+    const reqPeriod = url.searchParams.get('period');
+    const period = validPeriod(reqPeriod) ? reqPeriod : chileMonthKey();
+    if (!active) {
+      return json({ contracts: [], activeContract: null, period, previousPeriod: prevPeriod(period), summary: null, interventions: [], categories: {}, charges: [], payments: [], metric: null, periods: [period] });
+    }
+    const previous = prevPeriod(period);
+    const [interventionsRes, prevStats, chargesRes, paymentsRes, metric, distinctPeriodsRes] = await Promise.all([
+      env.DB.prepare(`SELECT * FROM maintenance_interventions WHERE contract_id=? AND substr(work_date,1,7)=? ORDER BY work_date DESC, id DESC`).bind(active.id, period).all(),
+      env.DB.prepare(`SELECT count(*) AS count, COALESCE(sum(duration_minutes),0) AS minutes, COALESCE(sum(backups_count),0) AS backups FROM maintenance_interventions WHERE contract_id=? AND substr(work_date,1,7)=?`).bind(active.id, previous).first(),
+      env.DB.prepare(`SELECT * FROM maintenance_charges WHERE contract_id=? ORDER BY period DESC, id DESC`).bind(active.id).all(),
+      env.DB.prepare(`SELECT mp.*, mc.period FROM maintenance_payments mp LEFT JOIN maintenance_charges mc ON mc.id = mp.charge_id WHERE mp.contract_id=? ORDER BY mp.paid_at DESC, mp.id DESC`).bind(active.id).all(),
+      env.DB.prepare(`SELECT * FROM maintenance_metrics WHERE contract_id=? AND period=?`).bind(active.id, period).first(),
+      env.DB.prepare(`SELECT DISTINCT substr(work_date,1,7) AS p FROM maintenance_interventions WHERE contract_id=?`).bind(active.id).all(),
+    ]);
+    const interventions = interventionsRes.results || [];
+    const charges = chargesRes.results || [];
+    const payments = paymentsRes.results || [];
+    const curMinutes = interventions.reduce((sum, item) => sum + (Number(item.duration_minutes) || 0), 0);
+    const curBackups = interventions.reduce((sum, item) => sum + (Number(item.backups_count) || 0), 0);
+    const categories = {};
+    for (const item of interventions) categories[item.category] = (categories[item.category] || 0) + 1;
+    const periodCharge = charges.find(c => c.period === period) || null;
+    const periodSet = new Set([chileMonthKey(), period, previous]);
+    for (const r of (distinctPeriodsRes.results || [])) if (validPeriod(r.p)) periodSet.add(r.p);
+    for (const ch of charges) if (validPeriod(ch.period)) periodSet.add(ch.period);
+    const periods = [...periodSet].sort().reverse();
+    return json({
+      contracts,
+      activeContract: active,
+      period,
+      previousPeriod: previous,
+      periods,
+      summary: {
+        interventionsCount: interventions.length,
+        interventionsDelta: interventions.length - (Number(prevStats?.count) || 0),
+        minutesTotal: curMinutes,
+        minutesDelta: curMinutes - (Number(prevStats?.minutes) || 0),
+        backupsCount: curBackups,
+        backupsDelta: curBackups - (Number(prevStats?.backups) || 0),
+        chargeAmount: periodCharge ? periodCharge.amount : active.monthly_fee,
+        chargeStatus: periodCharge ? periodCharge.status : 'Sin emitir',
+        periodCharge,
+      },
+      interventions,
+      categories,
+      charges,
+      payments,
+      metric: metric || null,
+    });
+  }
+
+  if (path === '/api/maintenance/contracts' && request.method === 'POST') {
+    const b = await parseJsonBody(request);
+    if (!b || typeof b !== 'object' || Array.isArray(b)) return error('El cuerpo debe ser JSON válido.');
+    const company_name = typeof b.company_name === 'string' ? b.company_name.trim() : '';
+    if (!company_name || company_name.length > 200) return error('El nombre de la empresa o cliente es obligatorio.');
+    const monthly_fee = Number(b.monthly_fee ?? 0);
+    if (!Number.isSafeInteger(monthly_fee) || monthly_fee < 0) return error('La mensualidad debe ser un entero positivo en CLP.');
+    const start_date = typeof b.start_date === 'string' ? b.start_date.trim() : '';
+    if (!validIsoDate(start_date)) return error('La fecha de inicio no es válida.');
+    const client_id = b.client_id === null || b.client_id === '' || b.client_id === undefined ? null : Number(b.client_id);
+    if (client_id !== null && (!Number.isSafeInteger(client_id) || client_id < 1 || !await env.DB.prepare('SELECT id FROM clients WHERE id=?').bind(client_id).first())) {
+      return error('El cliente asociado no existe.');
+    }
+    const contact_email = typeof b.contact_email === 'string' ? b.contact_email.trim() : '';
+    if (contact_email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact_email)) return error('El correo de contacto no es válido.');
+    const result = await env.DB.prepare(`INSERT INTO maintenance_contracts (client_id,company_name,contact_name,contact_phone,contact_email,plan_name,monthly_fee,start_date,notes,cf_label,cf_description,cf_account_id,cf_worker_name,cf_d1_id,cf_api_token)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).bind(
+      client_id,
+      company_name,
+      String(b.contact_name || '').trim().slice(0, 120),
+      String(b.contact_phone || '').trim().slice(0, 40),
+      contact_email.slice(0, 254),
+      String(b.plan_name || 'Plan Integral').trim().slice(0, 120) || 'Plan Integral',
+      monthly_fee,
+      start_date,
+      String(b.notes || '').slice(0, 2000),
+      String(b.cf_label || '').trim().slice(0, 120),
+      String(b.cf_description || '').trim().slice(0, 300),
+      String(b.cf_account_id || '').trim().slice(0, 120),
+      String(b.cf_worker_name || '').trim().slice(0, 120),
+      String(b.cf_d1_id || '').trim().slice(0, 120),
+      String(b.cf_api_token || '').trim().slice(0, 300)
+    ).run();
+    return json(sanitizeContract(await env.DB.prepare('SELECT * FROM maintenance_contracts WHERE id=?').bind(result.meta.last_row_id).first()), 201);
+  }
+
+  const contractMatch = path.match(/^\/api\/maintenance\/contracts\/(\d+)$/);
+  if (contractMatch && request.method === 'PUT') {
+    const id = Number(contractMatch[1]);
+    const prev = await env.DB.prepare('SELECT * FROM maintenance_contracts WHERE id=?').bind(id).first();
+    if (!prev) return error('Contrato no encontrado.', 404);
+    const b = await parseJsonBody(request);
+    if (!b || typeof b !== 'object' || Array.isArray(b)) return error('El cuerpo debe ser JSON válido.');
+    const company_name = Object.hasOwn(b, 'company_name') ? String(b.company_name || '').trim() : prev.company_name;
+    if (!company_name || company_name.length > 200) return error('El nombre de la empresa o cliente es obligatorio.');
+    const monthly_fee = Object.hasOwn(b, 'monthly_fee') ? Number(b.monthly_fee) : prev.monthly_fee;
+    if (!Number.isSafeInteger(monthly_fee) || monthly_fee < 0) return error('La mensualidad debe ser un entero positivo en CLP.');
+    const start_date = Object.hasOwn(b, 'start_date') ? String(b.start_date || '').trim() : prev.start_date;
+    if (!validIsoDate(start_date)) return error('La fecha de inicio no es válida.');
+    const contact_email = Object.hasOwn(b, 'contact_email') ? String(b.contact_email || '').trim() : prev.contact_email;
+    if (contact_email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact_email)) return error('El correo de contacto no es válido.');
+    const cf_api_token = Object.hasOwn(b, 'cf_api_token')
+      ? (String(b.cf_api_token || '').trim() || (b.clear_cf_token ? '' : prev.cf_api_token))
+      : prev.cf_api_token;
+    await env.DB.prepare(`UPDATE maintenance_contracts SET company_name=?,contact_name=?,contact_phone=?,contact_email=?,plan_name=?,monthly_fee=?,start_date=?,notes=?,cf_label=?,cf_description=?,cf_account_id=?,cf_worker_name=?,cf_d1_id=?,cf_api_token=? WHERE id=?`).bind(
+      company_name,
+      Object.hasOwn(b, 'contact_name') ? String(b.contact_name || '').trim().slice(0, 120) : prev.contact_name,
+      Object.hasOwn(b, 'contact_phone') ? String(b.contact_phone || '').trim().slice(0, 40) : prev.contact_phone,
+      contact_email.slice(0, 254),
+      Object.hasOwn(b, 'plan_name') ? (String(b.plan_name || '').trim().slice(0, 120) || 'Plan Integral') : prev.plan_name,
+      monthly_fee,
+      start_date,
+      Object.hasOwn(b, 'notes') ? String(b.notes || '').slice(0, 2000) : prev.notes,
+      Object.hasOwn(b, 'cf_label') ? String(b.cf_label || '').trim().slice(0, 120) : prev.cf_label,
+      Object.hasOwn(b, 'cf_description') ? String(b.cf_description || '').trim().slice(0, 300) : prev.cf_description,
+      Object.hasOwn(b, 'cf_account_id') ? String(b.cf_account_id || '').trim().slice(0, 120) : prev.cf_account_id,
+      Object.hasOwn(b, 'cf_worker_name') ? String(b.cf_worker_name || '').trim().slice(0, 120) : prev.cf_worker_name,
+      Object.hasOwn(b, 'cf_d1_id') ? String(b.cf_d1_id || '').trim().slice(0, 120) : prev.cf_d1_id,
+      cf_api_token.slice(0, 300),
+      id
+    ).run();
+    return json(sanitizeContract(await env.DB.prepare('SELECT * FROM maintenance_contracts WHERE id=?').bind(id).first()));
+  }
+  if (contractMatch && request.method === 'DELETE') {
+    const r = await env.DB.prepare('DELETE FROM maintenance_contracts WHERE id=?').bind(Number(contractMatch[1])).run();
+    return r.meta.changes ? new Response(null, { status: 204 }) : error('Contrato no encontrado.', 404);
+  }
+
+  if (path === '/api/maintenance/interventions' && request.method === 'POST') {
+    const b = await parseJsonBody(request);
+    if (!b || typeof b !== 'object' || Array.isArray(b)) return error('El cuerpo debe ser JSON válido.');
+    const contract_id = Number(b.contract_id);
+    if (!Number.isSafeInteger(contract_id) || !await env.DB.prepare('SELECT id FROM maintenance_contracts WHERE id=?').bind(contract_id).first()) {
+      return error('Selecciona un contrato válido.');
+    }
+    const work_date = String(b.work_date || '').trim();
+    if (!work_date || !validIsoDate(work_date)) return error('La fecha de intervención no es válida.');
+    const category = String(b.category || 'Soporte').trim();
+    if (!MAINT_CATEGORIES.includes(category)) return error('La categoría no es válida.');
+    const description = String(b.description || '').trim();
+    if (!description || description.length > 500) return error('Describe brevemente la intervención.');
+    const duration_minutes = Number(b.duration_minutes ?? 60);
+    if (!Number.isSafeInteger(duration_minutes) || duration_minutes < 0 || duration_minutes > 100000) {
+      return error('La duración debe ser un entero positivo en minutos.');
+    }
+    const backups_count = Number(b.backups_count ?? (category === 'Respaldo' ? 1 : 0));
+    if (!Number.isSafeInteger(backups_count) || backups_count < 0 || backups_count > 1000) {
+      return error('Cantidad de respaldos no válida.');
+    }
+    const r = await env.DB.prepare('INSERT INTO maintenance_interventions (contract_id,work_date,category,description,duration_minutes,backups_count,notes) VALUES (?,?,?,?,?,?,?)')
+      .bind(contract_id, work_date, category, description, duration_minutes, backups_count, String(b.notes || '').slice(0, 2000)).run();
+    return json(await env.DB.prepare('SELECT * FROM maintenance_interventions WHERE id=?').bind(r.meta.last_row_id).first(), 201);
+  }
+
+  const intMatch = path.match(/^\/api\/maintenance\/interventions\/(\d+)$/);
+  if (intMatch && request.method === 'PUT') {
+    const id = Number(intMatch[1]);
+    const prev = await env.DB.prepare('SELECT * FROM maintenance_interventions WHERE id=?').bind(id).first();
+    if (!prev) return error('Intervención no encontrada.', 404);
+    const b = await parseJsonBody(request);
+    if (!b || typeof b !== 'object' || Array.isArray(b)) return error('El cuerpo debe ser JSON válido.');
+    const work_date = Object.hasOwn(b, 'work_date') ? String(b.work_date || '').trim() : prev.work_date;
+    if (!work_date || !validIsoDate(work_date)) return error('La fecha de intervención no es válida.');
+    const category = Object.hasOwn(b, 'category') ? String(b.category || '').trim() : prev.category;
+    if (!MAINT_CATEGORIES.includes(category)) return error('La categoría no es válida.');
+    const description = Object.hasOwn(b, 'description') ? String(b.description || '').trim() : prev.description;
+    if (!description || description.length > 500) return error('La descripción es obligatoria.');
+    const duration_minutes = Object.hasOwn(b, 'duration_minutes') ? Number(b.duration_minutes) : prev.duration_minutes;
+    if (!Number.isSafeInteger(duration_minutes) || duration_minutes < 0 || duration_minutes > 100000) return error('Duración no válida.');
+    const backups_count = Object.hasOwn(b, 'backups_count') ? Number(b.backups_count) : prev.backups_count;
+    if (!Number.isSafeInteger(backups_count) || backups_count < 0 || backups_count > 1000) return error('Respaldos no válidos.');
+    await env.DB.prepare('UPDATE maintenance_interventions SET work_date=?,category=?,description=?,duration_minutes=?,backups_count=?,notes=? WHERE id=?')
+      .bind(work_date, category, description, duration_minutes, backups_count, Object.hasOwn(b, 'notes') ? String(b.notes || '').slice(0, 2000) : prev.notes, id).run();
+    return json(await env.DB.prepare('SELECT * FROM maintenance_interventions WHERE id=?').bind(id).first());
+  }
+  if (intMatch && request.method === 'DELETE') {
+    const r = await env.DB.prepare('DELETE FROM maintenance_interventions WHERE id=?').bind(Number(intMatch[1])).run();
+    return r.meta.changes ? new Response(null, { status: 204 }) : error('Intervención no encontrada.', 404);
+  }
+
+  if (path === '/api/maintenance/charges' && request.method === 'POST') {
+    const b = await parseJsonBody(request);
+    if (!b || typeof b !== 'object' || Array.isArray(b)) return error('El cuerpo debe ser JSON válido.');
+    const contract_id = Number(b.contract_id);
+    const contract = Number.isSafeInteger(contract_id) ? await env.DB.prepare('SELECT * FROM maintenance_contracts WHERE id=?').bind(contract_id).first() : null;
+    if (!contract) return error('Contrato no encontrado.');
+    const period = String(b.period || '').trim();
+    if (!validPeriod(period)) return error('El período debe tener formato YYYY-MM.');
+    const existing = await env.DB.prepare('SELECT id FROM maintenance_charges WHERE contract_id=? AND period=?').bind(contract_id, period).first();
+    if (existing) return error(`Ya existe un cobro generado para ${period}.`, 409);
+    const amount = Number(b.amount ?? contract.monthly_fee);
+    if (!Number.isSafeInteger(amount) || amount < 0) return error('El monto debe ser un entero positivo en CLP.');
+    const due_date = String(b.due_date || endOfMonthDate(period)).trim();
+    if (!due_date || !validIsoDate(due_date)) return error('La fecha de vencimiento no es válida.');
+    const r = await env.DB.prepare('INSERT INTO maintenance_charges (contract_id,period,amount,due_date,paid_amount,status,notes) VALUES (?,?,?,?,?,?,?)')
+      .bind(contract_id, period, amount, due_date, 0, amount === 0 ? 'Pagado' : 'Pendiente', String(b.notes || '').slice(0, 500)).run();
+    return json(await env.DB.prepare('SELECT * FROM maintenance_charges WHERE id=?').bind(r.meta.last_row_id).first(), 201);
+  }
+
+  const chargeMatch = path.match(/^\/api\/maintenance\/charges\/(\d+)$/);
+  if (chargeMatch && request.method === 'DELETE') {
+    const id = Number(chargeMatch[1]);
+    const charge = await env.DB.prepare('SELECT * FROM maintenance_charges WHERE id=?').bind(id).first();
+    if (!charge) return error('Cobro no encontrado.', 404);
+    if (charge.paid_amount > 0) return error('No puedes eliminar un cobro que ya tiene pagos registrados.', 409);
+    await env.DB.prepare('DELETE FROM maintenance_charges WHERE id=?').bind(id).run();
+    return new Response(null, { status: 204 });
+  }
+
+  const chargePayMatch = path.match(/^\/api\/maintenance\/charges\/(\d+)\/payments$/);
+  if (chargePayMatch && request.method === 'POST') {
+    const chargeId = Number(chargePayMatch[1]);
+    const charge = await env.DB.prepare('SELECT * FROM maintenance_charges WHERE id=?').bind(chargeId).first();
+    if (!charge) return error('Cobro no encontrado.', 404);
+    const b = await parseJsonBody(request);
+    if (!b || typeof b !== 'object' || Array.isArray(b)) return error('El cuerpo debe ser JSON válido.');
+    const remaining = Math.max(0, charge.amount - charge.paid_amount);
+    const amount = Number(b.amount ?? remaining);
+    if (!Number.isSafeInteger(amount) || amount < 1) return error('El monto pagado debe ser mayor a cero.');
+    if (charge.paid_amount + amount > charge.amount) return error('El pago supera el saldo pendiente de este cobro.', 409);
+    const method = String(b.method || 'Transferencia').trim();
+    if (!MAINT_METHODS.includes(method)) return error('Método de pago no válido.');
+    const paid_at = String(b.paid_at || new Date().toISOString().slice(0, 10)).trim();
+    if (!paid_at || !validIsoDate(paid_at)) return error('La fecha de pago no es válida.');
+    const batchRes = await env.DB.batch([
+      env.DB.prepare("UPDATE maintenance_charges SET paid_amount = paid_amount + ?, status = CASE WHEN paid_amount + ? >= amount THEN 'Pagado' ELSE 'Parcial' END WHERE id=? AND paid_amount + ? <= amount")
+        .bind(amount, amount, charge.id, amount),
+      env.DB.prepare('INSERT INTO maintenance_payments (charge_id,contract_id,amount,method,paid_at,notes) SELECT id, contract_id, ?, ?, ?, ? FROM maintenance_charges WHERE id=? AND paid_amount <= amount')
+        .bind(amount, method, paid_at, String(b.notes || '').slice(0, 500), charge.id),
+    ]);
+    if (!batchRes[0].meta.changes) return error('El cobro cambió durante el registro. Vuelve a intentar.', 409);
+    return json(await env.DB.prepare('SELECT * FROM maintenance_payments WHERE id=?').bind(batchRes[1].meta.last_row_id).first(), 201);
+  }
+
+  if (path === '/api/maintenance/metrics' && request.method === 'PUT') {
+    const b = await parseJsonBody(request);
+    if (!b || typeof b !== 'object' || Array.isArray(b)) return error('El cuerpo debe ser JSON válido.');
+    const contract_id = Number(b.contract_id);
+    if (!Number.isSafeInteger(contract_id) || !await env.DB.prepare('SELECT id FROM maintenance_contracts WHERE id=?').bind(contract_id).first()) {
+      return error('Contrato no válido.');
+    }
+    const period = String(b.period || '').trim();
+    if (!validPeriod(period)) return error('Período no válido.');
+    const intField = (val, max = 1e12) => {
+      const n = Number(val ?? 0);
+      return Number.isSafeInteger(n) && n >= 0 && n <= max ? n : null;
+    };
+    const requests = intField(b.requests);
+    const worker_errors = intField(b.worker_errors);
+    const d1_rows_read = intField(b.d1_rows_read);
+    const d1_rows_written = intField(b.d1_rows_written);
+    const d1_read_queries = intField(b.d1_read_queries);
+    const d1_write_queries = intField(b.d1_write_queries);
+    const days_collected = intField(b.days_collected, 31);
+    const days_expected = intField(b.days_expected, 31);
+    const d1_storage_mb = Number(b.d1_storage_mb ?? 0);
+    if ([requests, worker_errors, d1_rows_read, d1_rows_written, d1_read_queries, d1_write_queries, days_collected, days_expected].includes(null) || !Number.isFinite(d1_storage_mb) || d1_storage_mb < 0) {
+      return error('Revisa los valores numéricos de la medición.');
+    }
+    const last_measured_at = String(b.last_measured_at || new Date().toISOString().slice(0, 10)).trim();
+    if (!validIsoDate(last_measured_at)) return error('La fecha de medición no es válida.');
+    await env.DB.prepare(`INSERT INTO maintenance_metrics (contract_id,period,source,requests,worker_errors,d1_rows_read,d1_rows_written,d1_read_queries,d1_write_queries,d1_storage_mb,days_collected,days_expected,last_measured_at,note)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+      ON CONFLICT(contract_id, period) DO UPDATE SET
+        source=excluded.source, requests=excluded.requests, worker_errors=excluded.worker_errors,
+        d1_rows_read=excluded.d1_rows_read, d1_rows_written=excluded.d1_rows_written,
+        d1_read_queries=excluded.d1_read_queries, d1_write_queries=excluded.d1_write_queries,
+        d1_storage_mb=excluded.d1_storage_mb, days_collected=excluded.days_collected,
+        days_expected=excluded.days_expected, last_measured_at=excluded.last_measured_at, note=excluded.note`)
+      .bind(contract_id, period, 'manual', requests, worker_errors, d1_rows_read, d1_rows_written, d1_read_queries, d1_write_queries, d1_storage_mb, days_collected, days_expected, last_measured_at, String(b.note || '').slice(0, 500)).run();
+    return json(await env.DB.prepare('SELECT * FROM maintenance_metrics WHERE contract_id=? AND period=?').bind(contract_id, period).first());
+  }
+
+  const metricsCheckMatch = path.match(/^\/api\/maintenance\/contracts\/(\d+)\/metrics\/check$/);
+  if (metricsCheckMatch && request.method === 'POST') {
+    const id = Number(metricsCheckMatch[1]);
+    const contract = await env.DB.prepare('SELECT * FROM maintenance_contracts WHERE id=?').bind(id).first();
+    if (!contract) return error('Contrato no encontrado.', 404);
+    const b = (await parseJsonBody(request)) || {};
+    const period = validPeriod(b.period) ? b.period : chileMonthKey();
+    if (!contract.cf_api_token || !contract.cf_account_id) {
+      const existing = await env.DB.prepare('SELECT * FROM maintenance_metrics WHERE contract_id=? AND period=?').bind(id, period).first();
+      if (existing) {
+        return json({ source: existing.source, metric: existing, message: 'Mostrando la última medición guardada. Configura Account ID y Token en el contrato para consultar Cloudflare en vivo.' });
+      }
+      return error('Configura el Account ID y el Token de Cloudflare en el contrato o registra una medición manual.');
+    }
+    const startDate = `${period}-01`;
+    const today = new Date().toISOString().slice(0, 10);
+    const endDate = period === chileMonthKey() ? today : endOfMonthDate(period);
+    try {
+      const gql = `query ($accountTag: string!, $start: Time!, $end: Time!, $dateStart: Date!, $dateEnd: Date!) {
+        viewer {
+          accounts(filter: { accountTag: $accountTag }) {
+            workersInvocationsAdaptive(limit: 1000, filter: { datetime_geq: $start, datetime_leq: $end }) {
+              sum { requests errors }
+            }
+            d1AnalyticsAdaptiveGroups(limit: 1000, filter: { date_geq: $dateStart, date_leq: $dateEnd }) {
+              sum { readQueries writeQueries rowsRead rowsWritten }
+            }
+          }
+        }
+      }`;
+      const resp = await fetch('https://api.cloudflare.com/client/v4/graphql', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${contract.cf_api_token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query: gql, variables: { accountTag: contract.cf_account_id, start: `${startDate}T00:00:00Z`, end: `${endDate}T23:59:59Z`, dateStart: startDate, dateEnd: endDate } }),
+      });
+      const payload = await resp.json();
+      if (!resp.ok || payload.errors?.length) {
+        return error(payload.errors?.[0]?.message || 'Cloudflare rechazó la consulta. Verifica Account ID y permisos del token.', 502);
+      }
+      const acc = payload.data?.viewer?.accounts?.[0] || {};
+      const workerGroups = acc.workersInvocationsAdaptive || [];
+      const d1Groups = acc.d1AnalyticsAdaptiveGroups || [];
+      const requests = workerGroups.reduce((s, g) => s + (g.sum?.requests || 0), 0);
+      const worker_errors = workerGroups.reduce((s, g) => s + (g.sum?.errors || 0), 0);
+      const d1_read_queries = d1Groups.reduce((s, g) => s + (g.sum?.readQueries || 0), 0);
+      const d1_write_queries = d1Groups.reduce((s, g) => s + (g.sum?.writeQueries || 0), 0);
+      const d1_rows_read = d1Groups.reduce((s, g) => s + (g.sum?.rowsRead || 0), 0);
+      const d1_rows_written = d1Groups.reduce((s, g) => s + (g.sum?.rowsWritten || 0), 0);
+      const daysElapsed = Math.max(1, Number(endDate.slice(8, 10)));
+      await env.DB.prepare(`INSERT INTO maintenance_metrics (contract_id,period,source,requests,worker_errors,d1_rows_read,d1_rows_written,d1_read_queries,d1_write_queries,d1_storage_mb,days_collected,days_expected,last_measured_at,note)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        ON CONFLICT(contract_id, period) DO UPDATE SET
+          source='cloudflare', requests=excluded.requests, worker_errors=excluded.worker_errors,
+          d1_rows_read=excluded.d1_rows_read, d1_rows_written=excluded.d1_rows_written,
+          d1_read_queries=excluded.d1_read_queries, d1_write_queries=excluded.d1_write_queries,
+          days_collected=excluded.days_collected, days_expected=excluded.days_expected,
+          last_measured_at=excluded.last_measured_at, note=excluded.note`)
+        .bind(id, period, 'cloudflare', requests, worker_errors, d1_rows_read, d1_rows_written, d1_read_queries, d1_write_queries, 0, daysElapsed, daysElapsed, today, 'Medición sincronizada desde Cloudflare.').run();
+      const metric = await env.DB.prepare('SELECT * FROM maintenance_metrics WHERE contract_id=? AND period=?').bind(id, period).first();
+      return json({ source: 'cloudflare', metric, message: 'Métricas actualizadas desde Cloudflare.' });
+    } catch {
+      return error('No se pudo conectar con Cloudflare.', 502);
+    }
+  }
+
+  const exportMaintMatch = path.match(/^\/api\/maintenance\/contracts\/(\d+)\/export$/);
+  if (exportMaintMatch && request.method === 'GET') {
+    const id = Number(exportMaintMatch[1]);
+    const contract = await env.DB.prepare('SELECT * FROM maintenance_contracts WHERE id=?').bind(id).first();
+    if (!contract) return error('Contrato no encontrado.', 404);
+    const [interventions, charges, payments, metrics] = await Promise.all([
+      env.DB.prepare('SELECT * FROM maintenance_interventions WHERE contract_id=? ORDER BY work_date DESC').bind(id).all(),
+      env.DB.prepare('SELECT * FROM maintenance_charges WHERE contract_id=? ORDER BY period DESC').bind(id).all(),
+      env.DB.prepare('SELECT * FROM maintenance_payments WHERE contract_id=? ORDER BY paid_at DESC').bind(id).all(),
+      env.DB.prepare('SELECT * FROM maintenance_metrics WHERE contract_id=? ORDER BY period DESC').bind(id).all(),
+    ]);
+    const payload = {
+      exported_at: new Date().toISOString(),
+      contract: sanitizeContract(contract),
+      interventions: interventions.results || [],
+      charges: charges.results || [],
+      payments: payments.results || [],
+      metrics: metrics.results || [],
+    };
+    return new Response(JSON.stringify(payload, null, 2), {
+      headers: {
+        'Content-Type': 'application/json',
+        'Content-Disposition': `attachment; filename="Mantenimiento-${id}-${new Date().toISOString().slice(0, 10)}.json"`,
+        'Cache-Control': 'no-store'
+      }
+    });
+  }
+
+  return null;
+}
+
+async function handleExpenses(request, env, url) {
+  await ensureWorkshopTables(env);
+  const path = url.pathname;
+  if (path === '/api/expenses' && request.method === 'GET') {
+    const q = (url.searchParams.get('q') || '').trim();
+    const month = url.searchParams.get('month') || 'all';
+    if (month !== 'all' && !validPeriod(month)) return error('El mes seleccionado no es válido.');
+    const clauses = [];
+    const params = [];
+    if (q) {
+      clauses.push('(description LIKE ? OR category LIKE ? OR method LIKE ? OR notes LIKE ?)');
+      params.push(`%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`);
+    }
+    if (month !== 'all') {
+      clauses.push('substr(expense_date,1,7)=?');
+      params.push(month);
+    }
+    const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+    const rows = await env.DB.prepare(`SELECT * FROM expenses ${where} ORDER BY expense_date DESC, id DESC`).bind(...params).all();
+    return json(rows.results || []);
+  }
+  if (path === '/api/expenses' && request.method === 'POST') {
+    const b = await parseJsonBody(request);
+    if (!b || typeof b !== 'object' || Array.isArray(b)) return error('El cuerpo debe ser JSON válido.');
+    const description = typeof b.description === 'string' ? b.description.trim() : '';
+    if (!description || description.length > 200) return error('La descripción del gasto es obligatoria.');
+    const category = typeof b.category === 'string' ? b.category.trim() : 'Repuestos';
+    if (!EXPENSE_CATEGORIES.includes(category)) return error('La categoría del gasto no es válida.');
+    const amount = Number(b.amount);
+    if (!Number.isSafeInteger(amount) || amount < 0) return error('El monto debe ser un número entero positivo en CLP.');
+    const expense_date = String(b.expense_date || new Date().toISOString().slice(0, 10)).trim();
+    if (!expense_date || !validIsoDate(expense_date)) return error('La fecha del gasto no es válida.');
+    const method = typeof b.method === 'string' ? b.method.trim() : 'Transferencia';
+    if (!EXPENSE_METHODS.includes(method)) return error('El método de pago no es válido.');
+    const r = await env.DB.prepare('INSERT INTO expenses (description,category,amount,expense_date,method,notes) VALUES (?,?,?,?,?,?)')
+      .bind(description, category, amount, expense_date, method, String(b.notes || '').slice(0, 2000)).run();
+    return json(await env.DB.prepare('SELECT * FROM expenses WHERE id=?').bind(r.meta.last_row_id).first(), 201);
+  }
+  const expMatch = path.match(/^\/api\/expenses\/(\d+)$/);
+  if (expMatch && request.method === 'PUT') {
+    const id = Number(expMatch[1]);
+    const prev = await env.DB.prepare('SELECT * FROM expenses WHERE id=?').bind(id).first();
+    if (!prev) return error('Gasto no encontrado.', 404);
+    const b = await parseJsonBody(request);
+    if (!b || typeof b !== 'object' || Array.isArray(b)) return error('El cuerpo debe ser JSON válido.');
+    const description = Object.hasOwn(b, 'description') ? String(b.description || '').trim() : prev.description;
+    if (!description || description.length > 200) return error('La descripción del gasto es obligatoria.');
+    const category = Object.hasOwn(b, 'category') ? String(b.category || '').trim() : prev.category;
+    if (!EXPENSE_CATEGORIES.includes(category)) return error('Categoría no válida.');
+    const amount = Object.hasOwn(b, 'amount') ? Number(b.amount) : prev.amount;
+    if (!Number.isSafeInteger(amount) || amount < 0) return error('Monto no válido.');
+    const expense_date = Object.hasOwn(b, 'expense_date') ? String(b.expense_date || '').trim() : prev.expense_date;
+    if (!expense_date || !validIsoDate(expense_date)) return error('Fecha no válida.');
+    const method = Object.hasOwn(b, 'method') ? String(b.method || '').trim() : prev.method;
+    if (!EXPENSE_METHODS.includes(method)) return error('Método no válido.');
+    await env.DB.prepare('UPDATE expenses SET description=?,category=?,amount=?,expense_date=?,method=?,notes=? WHERE id=?')
+      .bind(description, category, amount, expense_date, method, Object.hasOwn(b, 'notes') ? String(b.notes || '').slice(0, 2000) : prev.notes, id).run();
+    return json(await env.DB.prepare('SELECT * FROM expenses WHERE id=?').bind(id).first());
+  }
+  if (expMatch && request.method === 'DELETE') {
+    const r = await env.DB.prepare('DELETE FROM expenses WHERE id=?').bind(Number(expMatch[1])).run();
+    return r.meta.changes ? new Response(null, { status: 204 }) : error('Gasto no encontrado.', 404);
+  }
+  return null;
+}
+
+async function handleJobExtras(request, env, url) {
+  await ensureWorkshopTables(env);
+  const path = url.pathname;
+  const partsMatch = path.match(/^\/api\/jobs\/(\d+)\/parts$/);
+  if (partsMatch && request.method === 'GET') {
+    const jobId = Number(partsMatch[1]);
+    if (!await env.DB.prepare('SELECT id FROM jobs WHERE id=?').bind(jobId).first()) return error('Orden no encontrada.', 404);
+    const parts = (await env.DB.prepare('SELECT * FROM job_parts WHERE job_id=? ORDER BY id DESC').bind(jobId).all()).results || [];
+    const totalPartsCost = parts.reduce((sum, p) => sum + (Number(p.quantity) * Number(p.unit_cost)), 0);
+    return json({ parts, totalPartsCost });
+  }
+  if (partsMatch && request.method === 'POST') {
+    const jobId = Number(partsMatch[1]);
+    if (!await env.DB.prepare('SELECT id FROM jobs WHERE id=?').bind(jobId).first()) return error('Orden no encontrada.', 404);
+    const b = await parseJsonBody(request);
+    if (!b || typeof b !== 'object' || Array.isArray(b)) return error('El cuerpo debe ser JSON válido.');
+    const inventoryId = Number(b.inventory_id);
+    const quantity = Number(b.quantity ?? 1);
+    if (!Number.isSafeInteger(inventoryId) || inventoryId < 1) return error('Selecciona un artículo del inventario.');
+    if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > 1000) return error('La cantidad debe ser un entero entre 1 y 1000.');
+    const item = await env.DB.prepare('SELECT * FROM inventory WHERE id=?').bind(inventoryId).first();
+    if (!item) return error('El artículo no existe en inventario.', 404);
+    if (item.quantity < quantity) return error(`Stock insuficiente para ${item.name} (disponible: ${item.quantity}).`, 409);
+    const batchRes = await env.DB.batch([
+      env.DB.prepare('INSERT INTO job_parts (job_id,inventory_id,part_name,quantity,unit_cost) SELECT ?, id, name, ?, CAST(ROUND(unit_cost) AS INTEGER) FROM inventory WHERE id=? AND quantity >= ?')
+        .bind(jobId, quantity, item.id, quantity),
+      env.DB.prepare('UPDATE inventory SET quantity = quantity - ? WHERE id=? AND quantity >= ?')
+        .bind(quantity, item.id, quantity),
+    ]);
+    if (!batchRes[1].meta.changes) return error(`Stock insuficiente para ${item.name}.`, 409);
+    return json(await env.DB.prepare('SELECT * FROM job_parts WHERE id=?').bind(batchRes[0].meta.last_row_id).first(), 201);
+  }
+  const partDeleteMatch = path.match(/^\/api\/jobs\/(\d+)\/parts\/(\d+)$/);
+  if (partDeleteMatch && request.method === 'DELETE') {
+    const jobId = Number(partDeleteMatch[1]);
+    const partId = Number(partDeleteMatch[2]);
+    const part = await env.DB.prepare('SELECT * FROM job_parts WHERE id=? AND job_id=?').bind(partId, jobId).first();
+    if (!part) return error('Repuesto no encontrado en esta orden.', 404);
+    const stmts = [env.DB.prepare('DELETE FROM job_parts WHERE id=? AND job_id=?').bind(part.id, jobId)];
+    if (part.inventory_id) {
+      stmts.push(env.DB.prepare('UPDATE inventory SET quantity = quantity + ? WHERE id=?').bind(part.quantity, part.inventory_id));
+    }
+    const batchRes = await env.DB.batch(stmts);
+    return batchRes[0].meta.changes ? new Response(null, { status: 204 }) : error('Repuesto no encontrado en esta orden.', 404);
+  }
+  const intakeMatch = path.match(/^\/api\/jobs\/(\d+)\/intake$/);
+  if (intakeMatch && request.method === 'PUT') {
+    const jobId = Number(intakeMatch[1]);
+    if (!await env.DB.prepare('SELECT id FROM jobs WHERE id=?').bind(jobId).first()) return error('Orden no encontrada.', 404);
+    const b = await parseJsonBody(request);
+    if (!b || typeof b !== 'object' || Array.isArray(b)) return error('El cuerpo debe ser JSON válido.');
+    const device_model = String(b.device_model || '').trim().slice(0, 150);
+    const device_serial = String(b.device_serial || '').trim().slice(0, 100);
+    const accessories = String(b.accessories || '').trim().slice(0, 300);
+    const warranty_days = Number(b.warranty_days ?? 30);
+    if (!Number.isSafeInteger(warranty_days) || warranty_days < 0 || warranty_days > 3650) {
+      return error('Los días de garantía deben estar entre 0 y 3650.');
+    }
+    const checklist = Array.isArray(b.checklist)
+      ? b.checklist.map(x => String(x).trim().slice(0, 60)).filter(Boolean).slice(0, 15)
+      : [];
+    const checklist_json = JSON.stringify(checklist);
+    await env.DB.prepare(`INSERT INTO job_intake (job_id,device_model,device_serial,accessories,checklist_json,warranty_days,updated_at)
+      VALUES (?,?,?,?,?,?,CURRENT_TIMESTAMP)
+      ON CONFLICT(job_id) DO UPDATE SET
+        device_model=excluded.device_model, device_serial=excluded.device_serial,
+        accessories=excluded.accessories, checklist_json=excluded.checklist_json,
+        warranty_days=excluded.warranty_days, updated_at=CURRENT_TIMESTAMP`)
+      .bind(jobId, device_model, device_serial, accessories, checklist_json, warranty_days).run();
+    return json(await env.DB.prepare('SELECT * FROM job_intake WHERE job_id=?').bind(jobId).first());
+  }
+  return null;
+}
+
+async function handleQuotes(request, env, url) {
+  await ensureWorkshopTables(env);
+  const path = url.pathname;
+  if (path === '/api/quotes' && request.method === 'GET') {
+    const q = (url.searchParams.get('q') || '').trim();
+    const where = q ? "WHERE (quotes.title LIKE ? OR quotes.description LIKE ? OR quotes.notes LIKE ? OR COALESCE(clients.name,'') LIKE ?)" : '';
+    const params = q ? [`%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`] : [];
+    const rows = await env.DB.prepare(`SELECT quotes.*, clients.name AS client_name, clients.phone AS client_phone, clients.email AS client_email, clients.address AS client_address
+      FROM quotes LEFT JOIN clients ON clients.id = quotes.client_id ${where} ORDER BY quotes.id DESC`).bind(...params).all();
+    return json(rows.results || []);
+  }
+  if (path === '/api/quotes' && request.method === 'POST') {
+    const b = await parseJsonBody(request);
+    if (!b || typeof b !== 'object' || Array.isArray(b)) return error('El cuerpo debe ser JSON válido.');
+    const title = typeof b.title === 'string' ? b.title.trim() : '';
+    if (!title || title.length > 200) return error('El título de la cotización es obligatorio.');
+    const client_id = b.client_id === null || b.client_id === '' || b.client_id === undefined ? null : Number(b.client_id);
+    if (client_id !== null && (!Number.isSafeInteger(client_id) || !await env.DB.prepare('SELECT id FROM clients WHERE id=?').bind(client_id).first())) {
+      return error('El cliente asociado no existe.');
+    }
+    const type = String(b.type || 'Técnico').trim();
+    if (!QUOTE_TYPES.includes(type)) return error('El tipo de cotización no es válido.');
+    const status = String(b.status || 'Borrador').trim();
+    if (!QUOTE_STATUSES.includes(status)) return error('El estado no es válido.');
+    const amount = Number(b.amount ?? 0);
+    if (!Number.isSafeInteger(amount) || amount < 0) return error('El monto debe ser un entero positivo en CLP.');
+    const valid_until = String(b.valid_until || '').trim();
+    if (!validIsoDate(valid_until)) return error('La fecha de validez no es válida.');
+    const r = await env.DB.prepare('INSERT INTO quotes (client_id,title,type,description,amount,valid_until,status,notes) VALUES (?,?,?,?,?,?,?,?)')
+      .bind(client_id, title, type, String(b.description || '').slice(0, 5000), amount, valid_until, status, String(b.notes || '').slice(0, 2000)).run();
+    return json(await env.DB.prepare('SELECT * FROM quotes WHERE id=?').bind(r.meta.last_row_id).first(), 201);
+  }
+  const quoteMatch = path.match(/^\/api\/quotes\/(\d+)$/);
+  if (quoteMatch && request.method === 'PUT') {
+    const id = Number(quoteMatch[1]);
+    const prev = await env.DB.prepare('SELECT * FROM quotes WHERE id=?').bind(id).first();
+    if (!prev) return error('Cotización no encontrada.', 404);
+    const b = await parseJsonBody(request);
+    if (!b || typeof b !== 'object' || Array.isArray(b)) return error('El cuerpo debe ser JSON válido.');
+    const title = Object.hasOwn(b, 'title') ? String(b.title || '').trim() : prev.title;
+    if (!title || title.length > 200) return error('El título es obligatorio.');
+    const client_id = Object.hasOwn(b, 'client_id') ? (b.client_id === null || b.client_id === '' ? null : Number(b.client_id)) : prev.client_id;
+    if (client_id !== null && (!Number.isSafeInteger(client_id) || !await env.DB.prepare('SELECT id FROM clients WHERE id=?').bind(client_id).first())) {
+      return error('El cliente asociado no existe.');
+    }
+    const type = Object.hasOwn(b, 'type') ? String(b.type || '').trim() : prev.type;
+    if (!QUOTE_TYPES.includes(type)) return error('Tipo no válido.');
+    const status = Object.hasOwn(b, 'status') ? String(b.status || '').trim() : prev.status;
+    if (!QUOTE_STATUSES.includes(status)) return error('Estado no válido.');
+    const amount = Object.hasOwn(b, 'amount') ? Number(b.amount) : prev.amount;
+    if (!Number.isSafeInteger(amount) || amount < 0) return error('Monto no válido.');
+    const valid_until = Object.hasOwn(b, 'valid_until') ? String(b.valid_until || '').trim() : prev.valid_until;
+    if (!validIsoDate(valid_until)) return error('Fecha de validez no válida.');
+    await env.DB.prepare('UPDATE quotes SET client_id=?,title=?,type=?,description=?,amount=?,valid_until=?,status=?,notes=? WHERE id=?')
+      .bind(client_id, title, type, Object.hasOwn(b, 'description') ? String(b.description || '').slice(0, 5000) : prev.description, amount, valid_until, status, Object.hasOwn(b, 'notes') ? String(b.notes || '').slice(0, 2000) : prev.notes, id).run();
+    return json(await env.DB.prepare('SELECT * FROM quotes WHERE id=?').bind(id).first());
+  }
+  if (quoteMatch && request.method === 'DELETE') {
+    const r = await env.DB.prepare('DELETE FROM quotes WHERE id=?').bind(Number(quoteMatch[1])).run();
+    return r.meta.changes ? new Response(null, { status: 204 }) : error('Cotización no encontrada.', 404);
+  }
+  const convertMatch = path.match(/^\/api\/quotes\/(\d+)\/convert$/);
+  if (convertMatch && request.method === 'POST') {
+    const id = Number(convertMatch[1]);
+    const quote = await env.DB.prepare('SELECT * FROM quotes WHERE id=?').bind(id).first();
+    if (!quote) return error('Cotización no encontrada.', 404);
+    if (quote.status === 'Convertida') return error('Esta cotización ya fue convertida.', 409);
+    const b = (await parseJsonBody(request)) || {};
+    const target = b.target === 'project' ? 'project' : 'job';
+    const insertStmt = target === 'project'
+      ? env.DB.prepare("INSERT INTO projects (name,client_id,status,progress,budget,notes) SELECT title,client_id,'Activo',0,amount,? FROM quotes WHERE id=? AND status<>'Convertida'")
+          .bind([quote.description, quote.notes].filter(Boolean).join('\n\n'), quote.id)
+      : env.DB.prepare("INSERT INTO jobs (title,client_id,type,status,priority,description,amount,due_date) SELECT title,client_id,?,'Pendiente','Normal',?,?,? FROM quotes WHERE id=? AND status<>'Convertida'")
+          .bind(QUOTE_TYPES.includes(quote.type) ? quote.type : 'Técnico', quote.description || quote.notes, quote.amount, quote.valid_until || '', quote.id);
+    const ins = await insertStmt.run();
+    if (!ins.meta.changes) return error('Esta cotización ya fue convertida.', 409);
+    const createdId = ins.meta.last_row_id;
+    const marker = `${target}:${createdId}`;
+    await env.DB.prepare("UPDATE quotes SET status='Convertida', converted_target=? WHERE id=?").bind(marker, quote.id).run();
+    return json({ createdId, target, quote: await env.DB.prepare('SELECT * FROM quotes WHERE id=?').bind(quote.id).first() }, 201);
+  }
+  return null;
+}
+
+async function handleCalendar(request, env, url) {
+  await ensureWorkshopTables(env);
+  const from = String(url.searchParams.get('from') || '').trim();
+  const to = String(url.searchParams.get('to') || '').trim();
+  if (!validIsoDate(from) || !validIsoDate(to) || !from || !to) {
+    return error('Indica un rango de fechas válido (from, to).');
+  }
+  const [jobsRes, chargesRes, intsRes, paymentsRes, quotesRes] = await Promise.all([
+    env.DB.prepare(`SELECT jobs.id, jobs.title, jobs.status, jobs.priority, jobs.due_date, jobs.amount, clients.name AS client_name
+      FROM jobs LEFT JOIN clients ON clients.id=jobs.client_id WHERE jobs.due_date BETWEEN ? AND ? ORDER BY jobs.due_date ASC`).bind(from, to).all(),
+    env.DB.prepare(`SELECT mc.id, mc.contract_id, mc.period, mc.amount, mc.due_date, mc.status, c.company_name
+      FROM maintenance_charges mc JOIN maintenance_contracts c ON c.id=mc.contract_id WHERE mc.due_date BETWEEN ? AND ? ORDER BY mc.due_date ASC`).bind(from, to).all(),
+    env.DB.prepare(`SELECT mi.id, mi.contract_id, mi.work_date, mi.category, mi.description, c.company_name
+      FROM maintenance_interventions mi JOIN maintenance_contracts c ON c.id=mi.contract_id WHERE mi.work_date BETWEEN ? AND ? ORDER BY mi.work_date ASC`).bind(from, to).all(),
+    env.DB.prepare(`SELECT p.id, p.description, p.amount, p.status, COALESCE(NULLIF(p.paid_at,''), substr(p.created_at,1,10)) AS event_date, clients.name AS client_name
+      FROM payments p LEFT JOIN clients ON clients.id=p.client_id
+      WHERE COALESCE(NULLIF(p.paid_at,''), substr(p.created_at,1,10)) BETWEEN ? AND ? ORDER BY event_date ASC`).bind(from, to).all(),
+    env.DB.prepare(`SELECT q.id, q.title, q.valid_until, q.status, q.amount, clients.name AS client_name
+      FROM quotes q LEFT JOIN clients ON clients.id=q.client_id WHERE q.valid_until BETWEEN ? AND ? AND q.status NOT IN ('Convertida','Rechazada') ORDER BY q.valid_until ASC`).bind(from, to).all(),
+  ]);
+  const events = [];
+  for (const j of (jobsRes.results || [])) {
+    events.push({ kind: 'job', id: j.id, date: j.due_date, title: j.title, subtitle: j.client_name || 'Particular', status: j.status, priority: j.priority, amount: j.amount });
+  }
+  for (const ch of (chargesRes.results || [])) {
+    events.push({ kind: 'maintenance', id: ch.contract_id, date: ch.due_date, title: `Cobro mantenimiento · ${ch.company_name}`, subtitle: `Período ${ch.period}`, status: ch.status, amount: ch.amount });
+  }
+  for (const mi of (intsRes.results || [])) {
+    events.push({ kind: 'maintenance', id: mi.contract_id, date: mi.work_date, title: `${mi.category}: ${mi.description}`, subtitle: mi.company_name, status: 'Registrada', amount: 0 });
+  }
+  for (const p of (paymentsRes.results || [])) {
+    events.push({ kind: 'payment', id: p.id, date: p.event_date, title: p.description, subtitle: p.client_name || 'Pago', status: p.status, amount: p.amount });
+  }
+  for (const q of (quotesRes.results || [])) {
+    events.push({ kind: 'quote', id: q.id, date: q.valid_until, title: `Vence cotización: ${q.title}`, subtitle: q.client_name || 'Prospecto', status: q.status, amount: q.amount });
+  }
+  return json({ from, to, events });
 }
 
 const encoder = new TextEncoder();
@@ -460,6 +1292,25 @@ const appWorker = {
           if (!result.meta.changes) return error('El pago cambió durante la recuperación. Vuelve a consultar.', 409);
           return json({ message:'Enlace verificado y recuperado. No se creó un cobro nuevo.' });
         } catch (cause) { return error(cause.status ? cause.message : 'No se pudo comprobar Mercado Pago. El pago permanece sin cambios.', cause.status || 502); }
+      }
+      if (url.pathname.startsWith('/api/maintenance')) {
+        const maintResp = await handleMaintenance(request, env, url);
+        if (maintResp) return maintResp;
+      }
+      if (url.pathname.startsWith('/api/expenses')) {
+        const expResp = await handleExpenses(request, env, url);
+        if (expResp) return expResp;
+      }
+      if (url.pathname.startsWith('/api/quotes')) {
+        const quoteResp = await handleQuotes(request, env, url);
+        if (quoteResp) return quoteResp;
+      }
+      if (url.pathname === '/api/calendar' && request.method === 'GET') {
+        return await handleCalendar(request, env, url);
+      }
+      if (/^\/api\/jobs\/\d+\/(parts(\/\d+)?|intake)$/.test(url.pathname)) {
+        const jobExtraResp = await handleJobExtras(request, env, url);
+        if (jobExtraResp) return jobExtraResp;
       }
       const match = url.pathname.match(/^\/api\/(clients|jobs|projects|inventory|payments)(?:\/(\d+))?$/);
       if (match) return await handleCollection(request, env, match[1], resources[match[1]], match[2] ? Number(match[2]) : null);
