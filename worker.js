@@ -100,7 +100,10 @@ async function handleCollection(request, env, table, schema, id) {
       : table === 'payments' ? ', clients.name AS client_name, clients.phone AS client_phone, jobs.title AS job_title' : '';
     const where = q ? ` WHERE ${schema.searchable.map(field => `CAST(${table}.${field} AS TEXT) LIKE ?`).join(' OR ')}` : '';
     const values = q ? schema.searchable.map(() => `%${q}%`) : [];
-    const rows = await env.DB.prepare(`SELECT ${table}.*${extra} FROM ${table}${joins}${where} ORDER BY ${table}.id DESC`).bind(...values).all();
+    const orderBy = table === 'payments'
+      ? "CASE WHEN COALESCE(payments.paid_at,'')<>'' THEN payments.paid_at ELSE substr(COALESCE(payments.created_at,''),1,10) END DESC, payments.id DESC"
+      : `${table}.id DESC`;
+    const rows = await env.DB.prepare(`SELECT ${table}.*${extra} FROM ${table}${joins}${where} ORDER BY ${orderBy}`).bind(...values).all();
     return json(rows.results);
   }
 

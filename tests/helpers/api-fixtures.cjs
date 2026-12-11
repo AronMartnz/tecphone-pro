@@ -64,6 +64,8 @@ async function nodeFixture(options = {}) {
   if (fs.existsSync(path.join(root, 'payment-policy.cjs'))) fs.copyFileSync(path.join(root, 'payment-policy.cjs'), path.join(dir, 'payment-policy.cjs'));
   if (fs.existsSync(path.join(root, 'payment-review.cjs'))) fs.copyFileSync(path.join(root, 'payment-review.cjs'), path.join(dir, 'payment-review.cjs'));
   if (fs.existsSync(path.join(root, 'auth-policy.cjs'))) fs.copyFileSync(path.join(root, 'auth-policy.cjs'), path.join(dir, 'auth-policy.cjs'));
+  if (fs.existsSync(path.join(root, 'sqlite-compat.cjs'))) fs.copyFileSync(path.join(root, 'sqlite-compat.cjs'), path.join(dir, 'sqlite-compat.cjs'));
+  if (fs.existsSync(path.join(root, 'backup-contract.cjs'))) fs.copyFileSync(path.join(root, 'backup-contract.cjs'), path.join(dir, 'backup-contract.cjs'));
   fs.cpSync(path.join(root, 'public'), path.join(dir, 'public'), { recursive: true });
   const port = 32000 + Math.floor(Math.random() * 2000);
   if (options.mockProviderCode) fs.writeFileSync(path.join(dir, 'mock-provider.cjs'), options.mockProviderCode);
@@ -94,11 +96,11 @@ async function nodeFixture(options = {}) {
     if (setup.status !== 201) throw new Error(await setup.text());
     cookie = setup.headers.get('set-cookie').split(';')[0];
     return { request, close, baseUrl:'http://127.0.0.1:' + port, setPaymentFields(id, fields) {
-      const Database = require(path.join(root, 'node_modules/better-sqlite3'));
+      const Database = require(path.join(root, 'sqlite-compat.cjs'));
       const db = new Database(path.join(dir, 'data/tecphone.db')); const keys=Object.keys(fields);
       db.prepare('UPDATE payments SET '+keys.map(key=>key+'=?').join(',')+' WHERE id=?').run(...Object.values(fields),id); db.close();
     }, setProviderPayment(id) {
-      const Database = require(path.join(root, 'node_modules/better-sqlite3'));
+      const Database = require(path.join(root, 'sqlite-compat.cjs'));
       const db = new Database(path.join(dir, 'data/tecphone.db'));
       db.prepare("UPDATE payments SET provider='Mercado Pago',method='Mercado Pago',status='Reembolsado' WHERE id=?").run(id); db.close();
     } };

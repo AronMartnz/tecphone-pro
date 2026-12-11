@@ -59,7 +59,7 @@ for (const [name, create] of [['Worker/SQLite adapter', workerFixture], ['Node/S
     });
     await t.test('capabilities describe supported routes and API errors are JSON', async () => {
       const result = await app.request('/api/capabilities', 'GET', undefined, false); assert.equal(result.status, 200);
-      const data = await result.json(); assert.equal(data.backups, name.startsWith('Worker')); assert.equal(data.income, true);
+      const data = await result.json(); assert.equal(data.backups, true); assert.equal(data.income, true);
       assert.equal((await app.request('/api/clients', 'GET', undefined, false)).status, 401);
       const missing = await app.request('/api/unknown'); assert.equal(missing.status, 404); assert.match(missing.headers.get('content-type'), /json/);
     });

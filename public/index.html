@@ -2,34 +2,62 @@
 <html lang="es">
 <head>
   <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <meta name="theme-color" content="#101318"><meta name="description" content="ServiTec Pro: gestiona clientes, trabajos, proyectos, inventario y pagos en un solo lugar.">
-  <script src="/theme-init.js?v=24"></script>
-  <link rel="manifest" href="/manifest.json"><link rel="icon" href="/app-icon.png" type="image/png"><link rel="apple-touch-icon" href="/app-icon.png"><link rel="stylesheet" href="/styles.css?v=24">
+  <meta name="theme-color" content="#0f1117"><meta name="description" content="ServiTec Pro: gestiona clientes, trabajos, proyectos, inventario y pagos en un solo lugar.">
+  <script src="/theme-init.js?v=32"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap">
+  <link rel="manifest" href="/manifest.json"><link rel="icon" href="/app-icon.png" type="image/png"><link rel="apple-touch-icon" href="/app-icon.png"><link rel="stylesheet" href="/styles.css?v=41">
   <title>ServiTec Pro · Gestión de trabajos</title>
 </head>
 <body>
   <div class="layout">
-    <aside class="sidebar">
-      <a class="brand" href="#dashboard"><img class="brand-logo" src="/app-icon.png" alt=""><span class="brand-name">ServiTec <b>Pro</b></span></a>
-      <div class="workspace"><span class="avatar">ST</span><span><b>Mi taller</b><small>Espacio de trabajo</small></span><span class="chevron">⌄</span></div>
-      <p class="nav-label">MENÚ PRINCIPAL</p>
-      <nav id="navigation">
-        <a class="nav-link active" href="#dashboard" data-page="dashboard"><span>▦</span> Resumen</a>
-        <a class="nav-link" href="#jobs" data-page="jobs"><span>◷</span> Órdenes de trabajo <i id="jobsBadge" class="badge"></i></a>
-        <a class="nav-link" href="#clients" data-page="clients"><span>♙</span> Clientes</a>
-        <a class="nav-link" href="#projects" data-page="projects"><span>◫</span> Proyectos</a>
-        <a class="nav-link" href="#inventory" data-page="inventory"><span>▤</span> Inventario</a>
-        <a class="nav-link" href="#payments" data-page="payments"><span>＄</span> Pagos</a>
-        <a class="nav-link" href="#income" data-page="income"><span>↗</span> Ingresos</a>
-        <a class="nav-link" href="#backups" data-page="backups"><span>⟲</span> Copias de seguridad</a>
-        <a class="nav-link" href="#downloads" data-page="downloads"><span>⇩</span> Descargas</a>
-      </nav>
-      <div class="sidebar-bottom"><div class="plan"><span class="plan-icon">✦</span><b>Tu negocio, organizado</b><p>Tus datos están protegidos por tu cuenta.</p></div><button class="profile profile-button" id="openProfile"><span class="avatar profile-avatar" id="sidebarAvatar">ST</span><span><b id="sidebarUsername">Técnico</b><small>Mi perfil</small></span><span class="more">···</span></button></div>
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-head">
+        <div class="brand-row">
+          <a class="brand" href="#dashboard"><img class="brand-logo" src="/app-icon.png" alt="ServiTec Pro"><span class="brand-name">ServiTec <b>Pro</b></span></a>
+          <button class="icon-button sidebar-close" id="sidebarClose" type="button" aria-label="Cerrar menú">✕</button>
+        </div>
+      </div>
+      <div class="sidebar-scroll">
+        <nav id="navigation" aria-label="Navegación principal">
+          <p class="nav-label">Principal</p>
+          <a class="nav-link active" href="#dashboard" data-page="dashboard"><span>▦</span> Resumen</a>
+          <a class="nav-link" href="#calendar" data-page="calendar"><span>◰</span> Agenda</a>
+          <a class="nav-link" href="#jobs" data-page="jobs"><span>◷</span> Órdenes de trabajo <i id="jobsBadge" class="badge"></i></a>
+          <a class="nav-link" href="#quotes" data-page="quotes"><span>◳</span> Cotizaciones</a>
+          <a class="nav-link" href="#clients" data-page="clients"><span>♙</span> Clientes</a>
+          <a class="nav-link" href="#projects" data-page="projects"><span>◫</span> Proyectos</a>
+          <p class="nav-label nav-label-spaced">Operación y finanzas</p>
+          <a class="nav-link" href="#inventory" data-page="inventory"><span>▤</span> Inventario</a>
+          <a class="nav-link" href="#payments" data-page="payments"><span>＄</span> Pagos</a>
+          <a class="nav-link" href="#maintenance" data-page="maintenance"><span>◷</span> Mantenimientos</a>
+          <a class="nav-link" href="#income" data-page="income"><span>↗</span> Ingresos</a>
+          <a class="nav-link" href="#expenses" data-page="expenses"><span>↙</span> Gastos</a>
+          <p class="nav-label nav-label-spaced" id="systemNavLabel">Sistema</p>
+          <a class="nav-link" href="#backups" data-page="backups"><span>⟲</span> Copias de seguridad</a>
+          <a class="nav-link" href="#downloads" data-page="downloads"><span>⇩</span> Descargas</a>
+        </nav>
+      </div>
+      <div class="sidebar-bottom">
+        <div class="plan"><span class="plan-icon" aria-hidden="true">✦</span><b>Tu negocio, organizado</b><p>Tus datos están protegidos por tu cuenta.</p></div>
+        <button class="profile profile-button" id="openProfile" type="button"><span class="avatar profile-avatar" id="sidebarAvatar">ST</span><span><b id="sidebarUsername">Técnico</b><small>Mi perfil</small></span><span class="more" aria-hidden="true">···</span></button>
+      </div>
     </aside>
+    <div class="sidebar-backdrop" id="sidebarBackdrop" aria-hidden="true"></div>
     <main class="main">
-      <header class="topbar"><button class="mobile-menu" id="mobileMenu" aria-label="Abrir menú">☰</button><div class="breadcrumbs"><span>Mi taller</span><span class="crumb-sep">/</span><b id="crumb">Resumen</b></div><div class="top-actions"><span class="today" id="today"></span><button class="icon-button install-button" id="installBtn" type="button" title="Instalar ServiTec Pro" aria-label="Instalar ServiTec Pro" aria-haspopup="dialog">⇩</button><label class="theme-control"><span aria-hidden="true">◐</span><select id="themeSelect" aria-label="Apariencia"><option value="system">Sistema</option><option value="light">Claro</option><option value="dark">Oscuro</option></select></label><button class="top-avatar" id="topAvatar" title="Mi perfil">ST</button></div></header>
+      <header class="topbar">
+        <button class="mobile-menu" id="mobileMenu" type="button" aria-label="Abrir menú">☰</button>
+        <div class="breadcrumbs"><span>Mi taller</span><span class="crumb-sep">/</span><b id="crumb">Resumen</b></div>
+        <div class="top-actions">
+          <span class="today" id="today"></span>
+          <button class="icon-button install-button" id="installBtn" type="button" title="Instalar ServiTec Pro" aria-label="Instalar ServiTec Pro" aria-haspopup="dialog">⇩</button>
+          <label class="theme-control"><span aria-hidden="true">◐</span><select id="themeSelect" aria-label="Apariencia"><option value="system">Sistema</option><option value="light">Claro</option><option value="dark">Oscuro</option></select></label>
+          <button class="top-avatar" id="topAvatar" type="button" title="Mi perfil">ST</button>
+        </div>
+      </header>
       <section class="page-content" id="pageContent"></section>
-      <footer>© 2026 ServiTec Pro <span>Hecho para que tu trabajo fluya <b>✦</b></span></footer>
+      <footer><span>© 2026 ServiTec Pro</span><span class="footer-note">Gestión técnica y comercial</span></footer>
     </main>
   </div>
   <nav id="mobileNavigation" class="mobile-tabbar" aria-label="Navegación principal">
@@ -37,14 +65,163 @@
     <a class="mobile-tab" href="#jobs" data-page="jobs"><span class="tab-icon">◷</span><span>Órdenes</span></a>
     <a class="mobile-tab" href="#clients" data-page="clients"><span class="tab-icon">♙</span><span>Clientes</span></a>
     <a class="mobile-tab" href="#payments" data-page="payments"><span class="tab-icon">＄</span><span>Pagos</span></a>
-    <button class="mobile-tab" id="mobileMore" type="button" aria-label="Más secciones"><span class="tab-icon">···</span><span>Más</span></button>
   </nav>
   <div id="toast" role="status" aria-live="polite"></div>
-  <div id="authGate" class="auth-gate" aria-live="polite"><section class="auth-card"><a class="brand auth-brand" href="#"><img class="brand-logo" src="/app-icon.png" alt=""><span class="brand-name">ServiTec <b>Pro</b></span></a><div id="authBody"><div class="auth-spinner">Comprobando tu sesión…</div></div></section></div>
-  <dialog id="profileDialog"><form id="profileForm"><div class="modal-heading"><div><div class="eyebrow">CUENTA</div><h2>Mi perfil</h2></div><button type="button" class="icon-button" id="closeProfile" aria-label="Cerrar">✕</button></div><div class="form-fields"><label class="form-field full">Nombre de usuario<input name="username" id="profileUsername" minlength="3" maxlength="30" pattern="[A-Za-z0-9_.-]+" required></label><label class="form-field full">Foto de perfil<input name="avatar" id="profileAvatar" type="file" accept="image/png,image/jpeg,image/webp"><button class="text-button photo-remove" id="removeProfilePhoto" type="button">Quitar foto actual</button></label><label class="form-field full">Contraseña actual<input name="currentPassword" type="password" autocomplete="current-password" required></label><label class="form-field">Nueva contraseña <small>(opcional)</small><input name="newPassword" type="password" autocomplete="new-password" minlength="8"></label><label class="form-field">Confirmar contraseña<input name="confirmPassword" type="password" autocomplete="new-password"></label></div><div class="modal-actions profile-actions"><button class="button secondary" type="button" id="logoutButton">Cerrar sesión</button><button class="button primary" type="submit">Guardar perfil <span>→</span></button></div><p class="auth-note">La contraseña debe tener al menos 8 caracteres. La foto se ajusta en este dispositivo antes de guardarse.</p></form></dialog>
-  <dialog id="installDialog" class="install-dialog"><div class="install-dialog-heading"><div><div class="eyebrow">APLICACIÓN DE ESCRITORIO</div><h2>Instalar ServiTec Pro</h2></div><button class="icon-button" type="button" id="closeInstallDialog" aria-label="Cerrar">✕</button></div><p id="installIntro" class="install-intro"></p><ol id="installSteps" class="install-steps"></ol><button class="button secondary install-close" type="button" id="installDone">Entendido</button></dialog>
-  <script src="/auth.js?v=24" defer></script>
-  <dialog id="formDialog"><form id="recordForm" method="dialog"><div class="modal-heading"><div><div class="eyebrow" id="formEyebrow">NUEVO REGISTRO</div><h2 id="formTitle">Crear registro</h2></div><button type="button" class="icon-button" id="closeDialog" aria-label="Cerrar">✕</button></div><div id="formFields" class="form-fields"></div><div class="modal-actions"><button class="button secondary" type="button" id="cancelForm">Cancelar</button><button class="button primary" type="submit">Guardar registro <span>→</span></button></div></form></dialog>
-  <script src="/app.js?v=24" defer></script><script src="/payments.js?v=24" defer></script>
+  <div id="authGate" class="auth-gate" aria-live="polite">
+    <div class="auth-shell">
+      <header class="auth-topbar">
+        <a class="auth-brand-head" href="#">
+          <span class="auth-logo-box"><img src="/app-icon.png" alt="ServiTec Pro"></span>
+          <span class="auth-brand-copy">
+            <strong>SERVITEC PRO</strong>
+            <small>Gestión Técnica y Comercial</small>
+          </span>
+        </a>
+      </header>
+
+      <section class="auth-split-card">
+        <div class="auth-showcase" aria-label="Destacados de ServiTec Pro">
+          <div class="auth-showcase-glow" aria-hidden="true"></div>
+          <div class="auth-showcase-top">GESTIÓN Y CONTROL DEL TALLER</div>
+
+          <div class="auth-slide-stage" id="authSlideStage">
+            <div class="auth-slide-content" id="authSlideContent">
+              <div class="auth-slide-kicker" id="authSlideKicker">ÓRDENES Y DIAGNÓSTICO</div>
+              <h2 class="auth-slide-title" id="authSlideTitle">Tu operación, bajo control.</h2>
+              <p class="auth-slide-desc" id="authSlideDesc">Órdenes técnicas, clientes, repuestos y cobros en un solo lugar.</p>
+            </div>
+          </div>
+
+          <div class="auth-showcase-controls">
+            <div class="auth-slide-dots" id="authSlideDots" role="tablist" aria-label="Diapositivas">
+              <button type="button" class="auth-slide-dot active" data-slide="0" aria-label="Diapositiva 1" aria-selected="true"></button>
+              <button type="button" class="auth-slide-dot" data-slide="1" aria-label="Diapositiva 2" aria-selected="false"></button>
+              <button type="button" class="auth-slide-dot" data-slide="2" aria-label="Diapositiva 3" aria-selected="false"></button>
+              <button type="button" class="auth-slide-dot" data-slide="3" aria-label="Diapositiva 4" aria-selected="false"></button>
+            </div>
+            <button type="button" class="auth-pause-btn" id="authPauseBtn" aria-pressed="false">Pausar</button>
+          </div>
+
+          <div class="auth-showcase-foot">
+            <span>SERVITEC PRO · PLATAFORMA DE GESTIÓN</span>
+          </div>
+        </div>
+
+        <div class="auth-form-panel">
+          <div id="authBody"><div class="auth-spinner">Comprobando tu sesión…</div></div>
+        </div>
+      </section>
+
+      <footer class="auth-outer-footer">
+        <span>© 2026 ServiTec Pro.</span>
+        <span>Gestión Técnica y Comercial</span>
+      </footer>
+    </div>
+  </div>
+  <dialog id="profileDialog" aria-labelledby="profileDialogTitle">
+    <form id="profileForm" novalidate>
+      <div class="modal-heading">
+        <div>
+          <div class="eyebrow">Cuenta personal</div>
+          <h2 id="profileDialogTitle">Mi perfil</h2>
+        </div>
+        <button type="button" class="icon-button" id="closeProfile" aria-label="Cerrar">✕</button>
+      </div>
+
+      <div class="profile-hero">
+        <div class="profile-hero-avatar-wrap">
+          <div class="profile-hero-avatar" id="profileHeroAvatar">ST</div>
+          <label class="profile-avatar-edit" for="profileAvatar" title="Cambiar foto de perfil" aria-label="Cambiar foto de perfil">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+          </label>
+        </div>
+        <div class="profile-hero-info">
+          <div class="profile-hero-name" id="profileHeroName">Técnico</div>
+          <div class="profile-hero-meta">Administrador del taller <span aria-hidden="true">·</span> Sesión protegida</div>
+          <div class="profile-photo-actions">
+            <label class="button secondary button-sm" for="profileAvatar">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+              <span>Subir foto</span>
+            </label>
+            <button class="button ghost-danger button-sm" id="removeProfilePhoto" type="button">Quitar foto</button>
+          </div>
+          <input class="sr-only-input" name="avatar" id="profileAvatar" type="file" accept="image/png,image/jpeg,image/webp">
+          <p class="profile-photo-hint" id="profilePhotoHint">PNG, JPG o WebP · Ajuste automático a 256×256 px</p>
+        </div>
+      </div>
+
+      <div class="profile-alert" id="profileAlert" role="alert" hidden></div>
+
+      <div class="profile-section">
+        <div class="profile-section-head">
+          <h3>Identidad de cuenta</h3>
+          <p>Nombre visible en el panel y en la barra lateral.</p>
+        </div>
+        <label class="form-field full">
+          <span>Nombre de usuario</span>
+          <div class="input-prefix-wrap">
+            <span class="input-prefix" aria-hidden="true">@</span>
+            <input name="username" id="profileUsername" minlength="3" maxlength="30" pattern="[A-Za-z0-9_.-]+" autocomplete="username" required>
+          </div>
+          <small class="field-hint">Entre 3 y 30 caracteres: letras, números, punto, guion o guion bajo.</small>
+        </label>
+      </div>
+
+      <div class="profile-section">
+        <div class="profile-section-head">
+          <h3>Seguridad y contraseña</h3>
+          <p>Ingresa tu contraseña actual para confirmar cualquier cambio.</p>
+        </div>
+        <div class="profile-grid">
+          <label class="form-field full">
+            <span>Contraseña actual</span>
+            <div class="password-input-wrap">
+              <input name="currentPassword" id="profileCurrentPassword" type="password" autocomplete="current-password" placeholder="Ingresa tu contraseña actual" required>
+              <button type="button" class="password-toggle" data-toggle-password="profileCurrentPassword" aria-label="Mostrar contraseña actual" aria-pressed="false"></button>
+            </div>
+          </label>
+          <label class="form-field">
+            <span>Nueva contraseña <small>(opcional)</small></span>
+            <div class="password-input-wrap">
+              <input name="newPassword" id="profileNewPassword" type="password" autocomplete="new-password" minlength="8" placeholder="Mínimo 8 caracteres">
+              <button type="button" class="password-toggle" data-toggle-password="profileNewPassword" aria-label="Mostrar nueva contraseña" aria-pressed="false"></button>
+            </div>
+          </label>
+          <label class="form-field">
+            <span>Confirmar contraseña</span>
+            <div class="password-input-wrap">
+              <input name="confirmPassword" id="profileConfirmPassword" type="password" autocomplete="new-password" placeholder="Repite la nueva contraseña">
+              <button type="button" class="password-toggle" data-toggle-password="profileConfirmPassword" aria-label="Mostrar confirmación de contraseña" aria-pressed="false"></button>
+            </div>
+          </label>
+        </div>
+        <div class="password-meter" id="passwordMeter" hidden>
+          <div class="password-meter-track"><span class="password-meter-fill" id="passwordMeterFill"></span></div>
+          <div class="password-meter-meta">
+            <span id="passwordStrengthText"></span>
+            <span id="passwordMatchText"></span>
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-actions profile-actions">
+        <button class="button ghost-danger" type="button" id="logoutButton">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+          <span>Cerrar sesión</span>
+        </button>
+        <div class="profile-actions-right">
+          <button class="button secondary" type="button" id="cancelProfile">Cancelar</button>
+          <button class="button primary" type="submit" id="saveProfileBtn">Guardar cambios <span>→</span></button>
+        </div>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="installDialog" class="install-dialog"><div class="install-dialog-heading"><div><div class="eyebrow">Aplicación de escritorio</div><h2>Instalar ServiTec Pro</h2></div><button class="icon-button" type="button" id="closeInstallDialog" aria-label="Cerrar">✕</button></div><p id="installIntro" class="install-intro"></p><ol id="installSteps" class="install-steps"></ol><button class="button secondary install-close" type="button" id="installDone">Entendido</button></dialog>
+  <dialog id="detailDialog" class="detail-dialog" aria-labelledby="detailTitle"></dialog>
+  <dialog id="documentDialog" class="document-dialog" aria-labelledby="docTitle"></dialog>
+  <div id="printMount" class="print-only" aria-hidden="true"></div>
+  <script src="/auth.js?v=37" defer></script>
+  <dialog id="formDialog"><form id="recordForm" method="dialog"><div class="modal-heading"><div><div class="eyebrow" id="formEyebrow">Nuevo registro</div><h2 id="formTitle">Crear registro</h2></div><button type="button" class="icon-button" id="closeDialog" aria-label="Cerrar">✕</button></div><div id="formFields" class="form-fields"></div><div class="modal-actions"><button class="button secondary" type="button" id="cancelForm">Cancelar</button><button class="button primary" type="submit">Guardar registro <span>→</span></button></div></form></dialog>
+  <script src="/app.js?v=39" defer></script><script src="/payments.js?v=32" defer></script><script src="/maintenance.js?v=2" defer></script><script src="/calendar.js?v=1" defer></script>
 </body>
 </html>

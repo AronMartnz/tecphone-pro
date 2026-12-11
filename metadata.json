@@ -1,0 +1,6 @@
+{
+  "name": "TecPhone Pro",
+  "description": "PWA para gestionar trabajos técnicos y de programación",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
