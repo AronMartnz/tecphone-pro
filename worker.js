@@ -1132,7 +1132,7 @@ async function parseJsonBody(request) {
 }
 
 async function upsertMaintenanceMetric(env, payload) {
-  const existing = await env.DB.prepare('SELECT id, d1_storage_mb FROM maintenance_metrics WHERE contract_id=? AND period=? ORDER BY id DESC LIMIT 1')
+  const existing = await env.DB.prepare('SELECT d1_storage_mb FROM maintenance_metrics WHERE contract_id=? AND period=? LIMIT 1')
     .bind(payload.contract_id, payload.period).first();
   const storageMb = payload.source === 'cloudflare' && !(payload.d1_storage_mb > 0) && existing
     ? Number(existing.d1_storage_mb || 0)
@@ -1141,22 +1141,46 @@ async function upsertMaintenanceMetric(env, payload) {
     await env.DB.prepare(`UPDATE maintenance_metrics SET
       source=?, requests=?, worker_errors=?, d1_rows_read=?, d1_rows_written=?,
       d1_read_queries=?, d1_write_queries=?, d1_storage_mb=?, days_collected=?,
-      days_expected=?, last_measured_at=?, note=? WHERE id=?`)
+      days_expected=?, last_measured_at=?, note=? WHERE contract_id=? AND period=?`)
       .bind(
         payload.source, payload.requests, payload.worker_errors, payload.d1_rows_read, payload.d1_rows_written,
         payload.d1_read_queries, payload.d1_write_queries, storageMb, payload.days_collected,
-        payload.days_expected, payload.last_measured_at, payload.note, existing.id
+        payload.days_expected, payload.last_measured_at, payload.note, payload.contract_id, payload.period
       ).run();
   } else {
-    await env.DB.prepare(`INSERT INTO maintenance_metrics (contract_id,period,source,requests,worker_errors,d1_rows_read,d1_rows_written,d1_read_queries,d1_write_queries,d1_storage_mb,days_collected,days_expected,last_measured_at,note)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-      .bind(
-        payload.contract_id, payload.period, payload.source, payload.requests, payload.worker_errors, payload.d1_rows_read,
-        payload.d1_rows_written, payload.d1_read_queries, payload.d1_write_queries, storageMb, payload.days_collected,
-        payload.days_expected, payload.last_measured_at, payload.note
-      ).run();
+    const insertCols = [
+      'contract_id', 'period', 'source', 'requests', 'worker_errors', 'd1_rows_read', 'd1_rows_written',
+      'd1_read_queries', 'd1_write_queries', 'd1_storage_mb', 'days_collected', 'days_expected', 'last_measured_at', 'note',
+    ];
+    const insertVals = [
+      payload.contract_id, payload.period, payload.source, payload.requests, payload.worker_errors, payload.d1_rows_read,
+      payload.d1_rows_written, payload.d1_read_queries, payload.d1_write_queries, storageMb, payload.days_collected,
+      payload.days_expected, payload.last_measured_at, payload.note,
+    ];
+    const existingSet = new Set(insertCols);
+    const colsInfo = await tableColumns(env, 'maintenance_metrics');
+    for (const col of colsInfo) {
+      if (!SAFE_IDENT_RE.test(col.name) || existingSet.has(col.name) || col.pk) continue;
+      if (col.notnull && col.dflt_value === null) {
+        insertCols.push(col.name);
+        if (/^(month|billing_month|periodo|mes)$/i.test(col.name)) {
+          insertVals.push(payload.period);
+        } else if (/^(worker_requests|total_requests|solicitudes)$/i.test(col.name)) {
+          insertVals.push(payload.requests);
+        } else if (/^(errors|errores)$/i.test(col.name)) {
+          insertVals.push(payload.worker_errors);
+        } else if (/INT|REAL|NUM/i.test(String(col.type || ''))) {
+          insertVals.push(0);
+        } else {
+          insertVals.push('');
+        }
+      }
+    }
+    const quotedCols = insertCols.map(c => `"${c}"`).join(',');
+    const placeholders = insertCols.map(() => '?').join(',');
+    await env.DB.prepare(`INSERT INTO maintenance_metrics (${quotedCols}) VALUES (${placeholders})`).bind(...insertVals).run();
   }
-  return env.DB.prepare('SELECT * FROM maintenance_metrics WHERE contract_id=? AND period=? ORDER BY id DESC LIMIT 1')
+  return env.DB.prepare('SELECT * FROM maintenance_metrics WHERE contract_id=? AND period=? LIMIT 1')
     .bind(payload.contract_id, payload.period).first();
 }
 
