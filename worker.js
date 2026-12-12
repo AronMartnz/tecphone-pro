@@ -580,12 +580,12 @@ const WORKSHOP_COLUMNS = {
 const SAFE_IDENT_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const LEGACY_TEXT_COLUMNS = {
   maintenance_contracts: [
-    ['company_name', ['client_name', 'company', 'customer_name', 'business_name', 'nombre_empresa', 'empresa', 'cliente', 'name', 'title', 'contract_name', 'label']],
-    ['contact_name', ['contact', 'contact_person', 'person_name', 'responsable', 'contacto', 'encargado', 'client_contact']],
-    ['contact_phone', ['phone', 'whatsapp', 'telefono', 'celular', 'tel', 'mobile', 'client_phone']],
-    ['contact_email', ['email', 'correo', 'mail', 'client_email']],
-    ['plan_name', ['plan', 'service_name', 'service_plan', 'plan_title', 'nombre_plan']],
-    ['start_date', ['started_at', 'begin_date', 'fecha_inicio', 'since', 'date_start']],
+    ['company_name', ['client_name', 'company', 'customer_name', 'business_name', 'nombre_empresa', 'empresa', 'cliente', 'name', 'title', 'contract_name', 'label', 'cliente_nombre', 'nombre_cliente', 'empresa_nombre', 'razon_social', 'contrato', 'display_name', 'client', 'customer', 'nombre']],
+    ['contact_name', ['contact', 'contact_person', 'person_name', 'responsable', 'contacto', 'encargado', 'client_contact', 'nombre_contacto', 'cliente_contacto', 'contacto_nombre', 'persona_contacto']],
+    ['contact_phone', ['phone', 'whatsapp', 'telefono', 'celular', 'tel', 'mobile', 'client_phone', 'telefono_contacto', 'whatsapp_contacto']],
+    ['contact_email', ['email', 'correo', 'mail', 'client_email', 'email_contacto', 'correo_contacto']],
+    ['plan_name', ['plan', 'service_name', 'service_plan', 'plan_title', 'nombre_plan', 'plan_servicio', 'servicio', 'tipo_plan']],
+    ['start_date', ['started_at', 'begin_date', 'fecha_inicio', 'since', 'date_start', 'fecha_contrato', 'inicio', 'created_date']],
     ['notes', ['service_notes', 'description', 'observaciones', 'detalle', 'comment']],
     ['cf_label', ['system_label', 'system_title', 'monitor_label', 'panel_title', 'cf_name', 'cf_title', 'cloudflare_label', 'titulo_sistema', 'system_name']],
     ['cf_description', ['system_description', 'monitor_description', 'cf_subtitle', 'cf_desc', 'cloudflare_description', 'descripcion_sistema']],
@@ -595,20 +595,20 @@ const LEGACY_TEXT_COLUMNS = {
     ['cf_api_token', ['cloudflare_api_token', 'cloudflare_token', 'cf_token', 'api_token', 'token', 'analytics_token', 'cf_key', 'cloudflare_key']],
   ],
   maintenance_interventions: [
-    ['work_date', ['intervention_date', 'service_date', 'date', 'fecha', 'occurred_at', 'done_at', 'performed_at', 'event_date', 'created_date']],
+    ['work_date', ['intervention_date', 'service_date', 'date', 'fecha', 'occurred_at', 'done_at', 'performed_at', 'event_date', 'created_date', 'fecha_trabajo', 'fecha_intervencion', 'performed_on', 'worked_at', 'activity_date', 'log_date']],
     ['category', ['type', 'kind', 'categoria', 'tipo']],
-    ['description', ['title', 'summary', 'detail', 'details', 'work', 'descripcion', 'detalle', 'tarea']],
+    ['description', ['title', 'summary', 'detail', 'details', 'work', 'descripcion', 'detalle', 'tarea', 'actividad', 'trabajo', 'resumen', 'asunto', 'concepto']],
     ['notes', ['internal_notes', 'comment', 'comments', 'observaciones']],
   ],
   maintenance_charges: [
-    ['period', ['month', 'billing_period', 'billing_month', 'periodo', 'mes', 'ym']],
-    ['due_date', ['vencimiento', 'fecha_vencimiento', 'due_at', 'limit_date']],
+    ['period', ['month', 'billing_period', 'billing_month', 'periodo', 'mes', 'ym', 'billing_ym', 'anio_mes', 'mes_cobro']],
+    ['due_date', ['vencimiento', 'fecha_vencimiento', 'due_at', 'limit_date', 'fecha_limite', 'fecha_cobro', 'vence']],
     ['status', ['state', 'estado']],
     ['notes', ['description', 'detalle', 'observaciones']],
   ],
   maintenance_payments: [
     ['method', ['payment_method', 'metodo', 'medio']],
-    ['paid_at', ['payment_date', 'date', 'fecha_pago', 'fecha']],
+    ['paid_at', ['payment_date', 'date', 'fecha_pago', 'fecha', 'paid_date', 'paid_on']],
     ['notes', ['reference', 'observaciones', 'detalle']],
   ],
   maintenance_metrics: [
@@ -620,22 +620,22 @@ const LEGACY_TEXT_COLUMNS = {
 };
 const LEGACY_INT_COLUMNS = {
   maintenance_contracts: [
-    ['monthly_fee', ['fee', 'monthly_amount', 'amount', 'monthly_price', 'price', 'monthly_clp', 'monthly_cost', 'fee_clp', 'retainer', 'mensualidad', 'monto_mensual', 'monto', 'valor', 'tarifa', 'rate', 'cost']],
+    ['monthly_fee', ['fee', 'monthly_amount', 'amount', 'monthly_price', 'price', 'monthly_clp', 'monthly_cost', 'fee_clp', 'retainer', 'mensualidad', 'monto_mensual', 'monto', 'valor', 'tarifa', 'rate', 'cost', 'monthly_rate', 'monthly_value', 'cuota', 'cuota_mensual', 'precio', 'precio_mensual', 'fee_amount', 'plan_fee', 'plan_price', 'valor_mensual', 'valor_plan']],
   ],
   maintenance_interventions: [
     ['contract_id', ['maintenance_contract_id', 'maintenance_id', 'service_id', 'contrato_id']],
-    ['duration_minutes', ['minutes', 'duration', 'minutos', 'duracion', 'time_minutes', 'mins']],
-    ['backups_count', ['backups', 'respaldos', 'backup_count']],
+    ['duration_minutes', ['minutes', 'duration', 'minutos', 'duracion', 'time_minutes', 'mins', 'duration_min', 'duration_mins', 'tiempo', 'tiempo_minutos', 'duracion_minutos']],
+    ['backups_count', ['backups', 'respaldos', 'backup_count', 'backups_done', 'respaldos_realizados', 'cant_respaldos']],
   ],
   maintenance_charges: [
     ['contract_id', ['maintenance_contract_id', 'maintenance_id', 'service_id', 'contrato_id']],
-    ['amount', ['total', 'fee', 'monthly_fee', 'charge_amount', 'monto', 'valor']],
-    ['paid_amount', ['amount_paid', 'paid', 'pagado', 'monto_pagado']],
+    ['amount', ['total', 'fee', 'monthly_fee', 'charge_amount', 'monto', 'valor', 'charge', 'cobro', 'monto_cobro', 'importe']],
+    ['paid_amount', ['amount_paid', 'paid', 'pagado', 'monto_pagado', 'pagado_monto', 'abonado', 'total_paid']],
   ],
   maintenance_payments: [
     ['charge_id', ['billing_id', 'invoice_id', 'cobro_id']],
     ['contract_id', ['maintenance_contract_id', 'maintenance_id', 'service_id', 'contrato_id']],
-    ['amount', ['paid_amount', 'monto', 'valor']],
+    ['amount', ['paid_amount', 'monto', 'valor', 'pago', 'monto_pago', 'importe']],
   ],
   maintenance_metrics: [
     ['contract_id', ['maintenance_contract_id', 'maintenance_id', 'service_id', 'contrato_id']],
@@ -648,6 +648,78 @@ const LEGACY_INT_COLUMNS = {
     ['days_collected', ['collected_days', 'dias_recopilados']],
     ['days_expected', ['expected_days', 'dias_esperados']],
   ],
+};
+const LEGACY_TABLE_ALIASES = {
+  maintenance_contracts: ['contracts', 'maintenance_clients', 'service_contracts', 'contratos_mantenimiento'],
+  maintenance_interventions: ['maintenance_logs', 'maintenance_records', 'maintenance_activities', 'maintenance_tasks', 'maintenance_jobs', 'maintenance_work', 'interventions', 'intervenciones'],
+  maintenance_charges: ['maintenance_bills', 'maintenance_invoices', 'maintenance_billing', 'maintenance_cobros', 'charges', 'cobros'],
+  maintenance_payments: ['maintenance_receipts', 'maintenance_pagos', 'payments_maintenance'],
+  maintenance_metrics: ['cloudflare_metrics', 'cf_metrics', 'system_metrics', 'maintenance_cf_metrics', 'worker_metrics'],
+};
+const CANONICAL_COPY_SPECS = {
+  maintenance_contracts: {
+    client_id: { type: 'intNullable' },
+    company_name: { type: 'text', fallback: '' },
+    contact_name: { type: 'text', fallback: '' },
+    contact_phone: { type: 'text', fallback: '' },
+    contact_email: { type: 'text', fallback: '' },
+    plan_name: { type: 'text', fallback: 'Plan Integral' },
+    monthly_fee: { type: 'int', fallback: 0 },
+    start_date: { type: 'text', fallback: '' },
+    notes: { type: 'text', fallback: '' },
+    cf_label: { type: 'text', fallback: '' },
+    cf_description: { type: 'text', fallback: '' },
+    cf_account_id: { type: 'text', fallback: '' },
+    cf_worker_name: { type: 'text', fallback: '' },
+    cf_d1_id: { type: 'text', fallback: '' },
+    cf_api_token: { type: 'text', fallback: '' },
+    created_at: { type: 'text', fallback: '' },
+  },
+  maintenance_interventions: {
+    contract_id: { type: 'int', fallback: 0 },
+    work_date: { type: 'text', fallback: '' },
+    category: { type: 'text', fallback: 'Soporte' },
+    description: { type: 'text', fallback: '' },
+    duration_minutes: { type: 'int', fallback: 60 },
+    backups_count: { type: 'int', fallback: 0 },
+    notes: { type: 'text', fallback: '' },
+    created_at: { type: 'text', fallback: '' },
+  },
+  maintenance_charges: {
+    contract_id: { type: 'int', fallback: 0 },
+    period: { type: 'text', fallback: '' },
+    amount: { type: 'int', fallback: 0 },
+    due_date: { type: 'text', fallback: '' },
+    paid_amount: { type: 'int', fallback: 0 },
+    status: { type: 'text', fallback: 'Pendiente' },
+    notes: { type: 'text', fallback: '' },
+    created_at: { type: 'text', fallback: '' },
+  },
+  maintenance_payments: {
+    charge_id: { type: 'int', fallback: 0 },
+    contract_id: { type: 'int', fallback: 0 },
+    amount: { type: 'int', fallback: 0 },
+    method: { type: 'text', fallback: 'Transferencia' },
+    paid_at: { type: 'text', fallback: '' },
+    notes: { type: 'text', fallback: '' },
+    created_at: { type: 'text', fallback: '' },
+  },
+  maintenance_metrics: {
+    contract_id: { type: 'int', fallback: 0 },
+    period: { type: 'text', fallback: '' },
+    source: { type: 'text', fallback: 'manual' },
+    requests: { type: 'int', fallback: 0 },
+    worker_errors: { type: 'int', fallback: 0 },
+    d1_rows_read: { type: 'int', fallback: 0 },
+    d1_rows_written: { type: 'int', fallback: 0 },
+    d1_read_queries: { type: 'int', fallback: 0 },
+    d1_write_queries: { type: 'int', fallback: 0 },
+    d1_storage_mb: { type: 'real', fallback: 0 },
+    days_collected: { type: 'int', fallback: 0 },
+    days_expected: { type: 'int', fallback: 0 },
+    last_measured_at: { type: 'text', fallback: '' },
+    note: { type: 'text', fallback: '' },
+  },
 };
 
 async function tableColumns(env, tableName) {
@@ -665,6 +737,109 @@ async function migrateLegacyMaintenanceData(env, allTables, addedColsByTable = n
     }
     return colCache.get(tbl);
   };
+
+  // 0. Copy rows from alternate legacy tables when a canonical table is still empty
+  const tableLowerMap = new Map(allTables.filter(t => SAFE_IDENT_RE.test(t)).map(t => [t.toLowerCase(), t]));
+  for (const [targetTable, aliases] of Object.entries(LEGACY_TABLE_ALIASES)) {
+    const existingCount = await env.DB.prepare(`SELECT count(*) AS n FROM "${targetTable}"`).first().catch(() => ({ n: 0 }));
+    if (Number(existingCount?.n) > 0) continue;
+    const srcTable = aliases.map(a => tableLowerMap.get(a.toLowerCase())).find(Boolean);
+    if (!srcTable) continue;
+    const srcCount = await env.DB.prepare(`SELECT count(*) AS n FROM "${srcTable}"`).first().catch(() => ({ n: 0 }));
+    if (!Number(srcCount?.n)) continue;
+    const srcCols = await getCols(srcTable);
+    const specs = CANONICAL_COPY_SPECS[targetTable];
+    const textAliasMap = new Map((LEGACY_TEXT_COLUMNS[targetTable] || []).map(([k, list]) => [k, list]));
+    const intAliasMap = new Map((LEGACY_INT_COLUMNS[targetTable] || []).map(([k, list]) => [k, list]));
+    const singleContractSub = `(SELECT id FROM maintenance_contracts ORDER BY id ASC LIMIT 1)`;
+    const clientContractSub = srcCols.has('client_id')
+      ? `(SELECT mc.id FROM maintenance_contracts mc WHERE mc.client_id = "${srcTable}".client_id ORDER BY mc.id ASC LIMIT 1)`
+      : null;
+    const contractFallbackExpr = clientContractSub ? `COALESCE(${clientContractSub}, ${singleContractSub})` : singleContractSub;
+    const contractCandidates = ['contract_id', ...(intAliasMap.get('contract_id') || [])].filter(c => srcCols.has(c));
+    const resolvedContractExpr = contractCandidates.length
+      ? `COALESCE(${contractCandidates.map(c => `NULLIF(CAST(ROUND(CAST("${c}" AS REAL)) AS INTEGER), 0)`).join(', ')}, ${contractFallbackExpr})`
+      : contractFallbackExpr;
+    const destCols = [];
+    const selectExprs = [];
+    if (srcCols.has('id')) {
+      destCols.push('"id"');
+      selectExprs.push('"id"');
+    }
+    for (const [col, spec] of Object.entries(specs)) {
+      destCols.push(`"${col}"`);
+      if (col === 'contract_id') {
+        selectExprs.push(resolvedContractExpr);
+        continue;
+      }
+      if (col === 'charge_id' && targetTable === 'maintenance_payments') {
+        const paidAtCandidates = ['paid_at', ...(textAliasMap.get('paid_at') || [])].filter(c => srcCols.has(c));
+        const paidAtExpr = paidAtCandidates.length
+          ? `COALESCE(${paidAtCandidates.map(c => `NULLIF(TRIM(CAST("${c}" AS TEXT)), '')`).join(', ')}, '')`
+          : (srcCols.has('created_at') ? `substr(COALESCE(CAST("created_at" AS TEXT), ''), 1, 10)` : `''`);
+        const periodCol = ['period', 'month', 'billing_period', 'billing_month', 'periodo', 'mes'].find(c => srcCols.has(c));
+        const byPeriodSub = periodCol
+          ? `(SELECT ch.id FROM maintenance_charges ch WHERE ch.contract_id = ${resolvedContractExpr} AND ch.period = TRIM(CAST("${periodCol}" AS TEXT)) LIMIT 1)`
+          : `(SELECT ch.id FROM maintenance_charges ch WHERE ch.contract_id = ${resolvedContractExpr} AND ch.period = substr(${paidAtExpr}, 1, 7) LIMIT 1)`;
+        const latestChargeSub = `(SELECT ch.id FROM maintenance_charges ch WHERE ch.contract_id = ${resolvedContractExpr} ORDER BY ch.id DESC LIMIT 1)`;
+        const chargeCandidates = ['charge_id', ...(intAliasMap.get('charge_id') || [])].filter(c => srcCols.has(c));
+        const lookupExpr = `COALESCE(${byPeriodSub}, ${latestChargeSub})`;
+        selectExprs.push(chargeCandidates.length
+          ? `COALESCE(${chargeCandidates.map(c => `NULLIF(CAST(ROUND(CAST("${c}" AS REAL)) AS INTEGER), 0)`).join(', ')}, ${lookupExpr})`
+          : lookupExpr);
+        continue;
+      }
+      if (spec.type === 'intNullable') {
+        selectExprs.push(srcCols.has(col) ? `"${col}"` : 'NULL');
+        continue;
+      }
+      if (spec.type === 'text') {
+        const candidates = [col, ...(textAliasMap.get(col) || [])].filter(c => srcCols.has(c));
+        const fallbackLit = `'${String(spec.fallback).replace(/'/g, "''")}'`;
+        if (candidates.length) {
+          const expr = candidates.map(c => `NULLIF(TRIM(CAST("${c}" AS TEXT)), '')`).join(', ');
+          selectExprs.push(`COALESCE(${expr}, ${fallbackLit})`);
+        } else if (col === 'work_date' && srcCols.has('created_at')) {
+          selectExprs.push(`substr(COALESCE(CAST("created_at" AS TEXT), ''), 1, 10)`);
+        } else if (col === 'paid_at' && srcCols.has('created_at')) {
+          selectExprs.push(`substr(COALESCE(CAST("created_at" AS TEXT), ''), 1, 10)`);
+        } else {
+          selectExprs.push(fallbackLit);
+        }
+        continue;
+      }
+      if (spec.type === 'real') {
+        const mbCol = [col, 'storage_mb', 'database_size_mb', 'db_size_mb'].find(c => srcCols.has(c));
+        const bytesCol = ['database_size_bytes', 'd1_size_bytes', 'storage_bytes'].find(c => srcCols.has(c));
+        if (mbCol) {
+          selectExprs.push(`COALESCE(CAST("${mbCol}" AS REAL), ${spec.fallback})`);
+        } else if (bytesCol) {
+          selectExprs.push(`ROUND(COALESCE(CAST("${bytesCol}" AS REAL), 0) / 1048576.0, 2)`);
+        } else {
+          selectExprs.push(String(spec.fallback));
+        }
+        continue;
+      }
+      const candidates = [col, ...(intAliasMap.get(col) || [])].filter(c => srcCols.has(c));
+      if (candidates.length) {
+        const expr = candidates.map(c => `NULLIF(CAST(ROUND(CAST("${c}" AS REAL)) AS INTEGER), 0)`).join(', ');
+        selectExprs.push(`COALESCE(${expr}, ${spec.fallback})`);
+      } else if (col === 'duration_minutes') {
+        const hourCol = ['hours', 'duration_hours', 'horas'].find(c => srcCols.has(c));
+        selectExprs.push(hourCol ? `CAST(ROUND(COALESCE(CAST("${hourCol}" AS REAL), 0) * 60) AS INTEGER)` : String(spec.fallback));
+      } else {
+        selectExprs.push(String(spec.fallback));
+      }
+    }
+    const whereClause = Object.hasOwn(specs, 'contract_id') ? ` WHERE (${resolvedContractExpr}) IS NOT NULL` : '';
+    try {
+      await env.DB.prepare(
+        `INSERT OR IGNORE INTO "${targetTable}" (${destCols.join(', ')}) SELECT ${selectExprs.join(', ')} FROM "${srcTable}"${whereClause}`
+      ).run();
+    } catch (err) {
+      console.error(`Alternate table copy failed (${srcTable} -> ${targetTable}):`, err);
+    }
+  }
 
   // 1. Backfill canonical columns from legacy column names within existing tables
   for (const [tableName, rules] of Object.entries(LEGACY_TEXT_COLUMNS)) {
@@ -758,6 +933,20 @@ async function migrateLegacyMaintenanceData(env, allTables, addedColsByTable = n
       ).bind(singleContractId).run();
     }
   }
+
+  // Fallback date/period derivations when canonical date/period columns are still empty
+  await env.DB.prepare(
+    `UPDATE maintenance_interventions SET work_date = substr(created_at, 1, 10) WHERE TRIM(COALESCE(work_date, '')) = '' AND length(COALESCE(created_at, '')) >= 10 AND substr(created_at, 1, 4) GLOB '[0-9][0-9][0-9][0-9]'`
+  ).run();
+  await env.DB.prepare(
+    `UPDATE maintenance_charges SET period = substr(due_date, 1, 7) WHERE TRIM(COALESCE(period, '')) = '' AND length(COALESCE(due_date, '')) >= 7 AND substr(due_date, 1, 4) GLOB '[0-9][0-9][0-9][0-9]'`
+  ).run();
+  await env.DB.prepare(
+    `UPDATE maintenance_payments SET paid_at = substr(created_at, 1, 10) WHERE TRIM(COALESCE(paid_at, '')) = '' AND length(COALESCE(created_at, '')) >= 10 AND substr(created_at, 1, 4) GLOB '[0-9][0-9][0-9][0-9]'`
+  ).run();
+  await env.DB.prepare(
+    `UPDATE maintenance_charges SET status = CASE WHEN paid_amount >= amount AND amount > 0 THEN 'Pagado' WHEN paid_amount > 0 THEN 'Parcial' ELSE status END WHERE status IN ('', 'Pendiente') AND paid_amount > 0`
+  ).run();
 
   // Recover charge_id on maintenance_payments when 0
   const payCols = await getCols('maintenance_payments');
@@ -1213,34 +1402,34 @@ async function handleMaintenance(request, env, url) {
     const endIso = `${endDate}T23:59:59Z`;
 
     const workerQuery = cfWorkerName
-      ? `query ($accountTag: string!, $start: Time!, $end: Time!, $scriptName: string!) {
+      ? `query ($accountTag: String!, $start: Time!, $end: Time!, $scriptName: String!) {
           viewer { accounts(filter: { accountTag: $accountTag }) {
             workersInvocationsAdaptive(limit: 10000, filter: { datetime_geq: $start, datetime_leq: $end, scriptName: $scriptName }) { sum { requests errors } }
           } }
         }`
-      : `query ($accountTag: string!, $start: Time!, $end: Time!) {
+      : `query ($accountTag: String!, $start: Time!, $end: Time!) {
           viewer { accounts(filter: { accountTag: $accountTag }) {
             workersInvocationsAdaptive(limit: 10000, filter: { datetime_geq: $start, datetime_leq: $end }) { sum { requests errors } }
           } }
         }`;
     const d1Query = cfD1Id
-      ? `query ($accountTag: string!, $dateStart: Date!, $dateEnd: Date!, $databaseId: string!) {
+      ? `query ($accountTag: String!, $dateStart: Date!, $dateEnd: Date!, $databaseId: String!) {
           viewer { accounts(filter: { accountTag: $accountTag }) {
             d1AnalyticsAdaptiveGroups(limit: 10000, filter: { date_geq: $dateStart, date_leq: $dateEnd, databaseId: $databaseId }) { sum { readQueries writeQueries rowsRead rowsWritten } }
           } }
         }`
-      : `query ($accountTag: string!, $dateStart: Date!, $dateEnd: Date!) {
+      : `query ($accountTag: String!, $dateStart: Date!, $dateEnd: Date!) {
           viewer { accounts(filter: { accountTag: $accountTag }) {
             d1AnalyticsAdaptiveGroups(limit: 10000, filter: { date_geq: $dateStart, date_leq: $dateEnd }) { sum { readQueries writeQueries rowsRead rowsWritten } }
           } }
         }`;
     const storageQuery = cfD1Id
-      ? `query ($accountTag: string!, $dateStart: Date!, $dateEnd: Date!, $databaseId: string!) {
+      ? `query ($accountTag: String!, $dateStart: Date!, $dateEnd: Date!, $databaseId: String!) {
           viewer { accounts(filter: { accountTag: $accountTag }) {
             d1StorageAdaptiveGroups(limit: 100, filter: { date_geq: $dateStart, date_leq: $dateEnd, databaseId: $databaseId }) { max { databaseSizeBytes } }
           } }
         }`
-      : `query ($accountTag: string!, $dateStart: Date!, $dateEnd: Date!) {
+      : `query ($accountTag: String!, $dateStart: Date!, $dateEnd: Date!) {
           viewer { accounts(filter: { accountTag: $accountTag }) {
             d1StorageAdaptiveGroups(limit: 100, filter: { date_geq: $dateStart, date_leq: $dateEnd }) { max { databaseSizeBytes } }
           } }
@@ -1254,7 +1443,11 @@ async function handleMaintenance(request, env, url) {
       ]);
 
       if (!workerOutcome.ok && !d1Outcome.ok) {
-        return error(workerOutcome.error || d1Outcome.error || 'Cloudflare rechazó la consulta. Verifica Account ID y permisos del token.', 502);
+        const rawErr = [workerOutcome.error, d1Outcome.error].filter((v, i, a) => v && a.indexOf(v) === i).join(' · ');
+        const retentionHint = period !== chileMonthKey() && /time|date|range|retention|limit|days|window/i.test(rawErr)
+          ? ` (Cloudflare Analytics solo conserva ~31 días hacia atrás; prueba consultar en ${chileMonthKey()}).`
+          : '';
+        return error((rawErr || 'Cloudflare rechazó la consulta. Verifica Account ID y permisos del token.') + retentionHint, 502);
       }
 
       const workerGroups = workerOutcome.ok ? (workerOutcome.account.workersInvocationsAdaptive || []) : [];
