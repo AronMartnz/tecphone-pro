@@ -784,8 +784,8 @@ app.post('/api/maintenance/contracts/:id/metrics/check', async (req, res) => {
     }
     return res.status(400).json({ error: 'Configura el Account ID y el Token de Cloudflare en el contrato o registra una medición manual.' });
   }
-  const cfWorkerName = normalizeCfWorkerName(contract.cf_worker_name);
-  const cfD1Id = String(contract.cf_d1_id || '').trim();
+  const cfWorkerName = normalizeCfWorkerName(contract.cf_worker_name || process.env.CF_WORKER_NAME || process.env.CLOUDFLARE_WORKER_NAME);
+  const cfD1Id = String(contract.cf_d1_id || process.env.CF_D1_ID || process.env.CLOUDFLARE_D1_ID || '').trim();
   const startDate = `${period}-01`;
   const today = chileTodayKey();
   const endDate = period === chileMonthKey() ? today : endOfMonthDate(period);
@@ -793,34 +793,34 @@ app.post('/api/maintenance/contracts/:id/metrics/check', async (req, res) => {
   const endIso = `${endDate}T23:59:59Z`;
 
   const workerQuery = cfWorkerName
-    ? `query ($accountTag: string!, $start: Time!, $end: Time!, $scriptName: string!) {
+    ? `query ($accountTag: String!, $start: Time!, $end: Time!, $scriptName: String!) {
         viewer { accounts(filter: { accountTag: $accountTag }) {
           workersInvocationsAdaptive(limit: 10000, filter: { datetime_geq: $start, datetime_leq: $end, scriptName: $scriptName }) { sum { requests errors } }
         } }
       }`
-    : `query ($accountTag: string!, $start: Time!, $end: Time!) {
+    : `query ($accountTag: String!, $start: Time!, $end: Time!) {
         viewer { accounts(filter: { accountTag: $accountTag }) {
           workersInvocationsAdaptive(limit: 10000, filter: { datetime_geq: $start, datetime_leq: $end }) { sum { requests errors } }
         } }
       }`;
   const d1Query = cfD1Id
-    ? `query ($accountTag: string!, $dateStart: Date!, $dateEnd: Date!, $databaseId: string!) {
+    ? `query ($accountTag: String!, $dateStart: Date!, $dateEnd: Date!, $databaseId: String!) {
         viewer { accounts(filter: { accountTag: $accountTag }) {
           d1AnalyticsAdaptiveGroups(limit: 10000, filter: { date_geq: $dateStart, date_leq: $dateEnd, databaseId: $databaseId }) { sum { readQueries writeQueries rowsRead rowsWritten } }
         } }
       }`
-    : `query ($accountTag: string!, $dateStart: Date!, $dateEnd: Date!) {
+    : `query ($accountTag: String!, $dateStart: Date!, $dateEnd: Date!) {
         viewer { accounts(filter: { accountTag: $accountTag }) {
           d1AnalyticsAdaptiveGroups(limit: 10000, filter: { date_geq: $dateStart, date_leq: $dateEnd }) { sum { readQueries writeQueries rowsRead rowsWritten } }
         } }
       }`;
   const storageQuery = cfD1Id
-    ? `query ($accountTag: string!, $dateStart: Date!, $dateEnd: Date!, $databaseId: string!) {
+    ? `query ($accountTag: String!, $dateStart: Date!, $dateEnd: Date!, $databaseId: String!) {
         viewer { accounts(filter: { accountTag: $accountTag }) {
           d1StorageAdaptiveGroups(limit: 100, filter: { date_geq: $dateStart, date_leq: $dateEnd, databaseId: $databaseId }) { max { databaseSizeBytes } }
         } }
       }`
-    : `query ($accountTag: string!, $dateStart: Date!, $dateEnd: Date!) {
+    : `query ($accountTag: String!, $dateStart: Date!, $dateEnd: Date!) {
         viewer { accounts(filter: { accountTag: $accountTag }) {
           d1StorageAdaptiveGroups(limit: 100, filter: { date_geq: $dateStart, date_leq: $dateEnd }) { max { databaseSizeBytes } }
         } }
@@ -834,7 +834,11 @@ app.post('/api/maintenance/contracts/:id/metrics/check', async (req, res) => {
     ]);
 
     if (!workerOutcome.ok && !d1Outcome.ok) {
-      return res.status(502).json({ error: workerOutcome.error || d1Outcome.error || 'Cloudflare rechazó la consulta. Verifica Account ID y permisos del token.' });
+      const rawErr = [workerOutcome.error, d1Outcome.error].filter((v, i, a) => v && a.indexOf(v) === i).join(' · ');
+      const retentionHint = period !== chileMonthKey() && /time|date|range|retention|limit|days|window/i.test(rawErr)
+        ? ` (Cloudflare Analytics solo conserva ~31 días hacia atrás; prueba consultar en ${chileMonthKey()}).`
+        : '';
+      return res.status(502).json({ error: (rawErr || 'Cloudflare rechazó la consulta. Verifica Account ID y permisos del token.') + retentionHint });
     }
 
     const workerGroups = workerOutcome.ok ? (workerOutcome.account.workersInvocationsAdaptive || []) : [];
