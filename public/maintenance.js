@@ -272,6 +272,7 @@ function openMetricsConfigModal(contract, period, metric) {
       <label class="form-field">Nombre del Worker (opcional)<input name="cf_worker_name" value="${esc(contract.cf_worker_name || '')}" placeholder="ej. corssen"></label>
       <label class="form-field">ID base D1 (opcional)<input name="cf_d1_id" value="${esc(contract.cf_d1_id || '')}" placeholder="UUID de D1"></label>
       <label class="form-field full">Token API Cloudflare (solo lectura Analytics, se guarda en servidor)<input name="cf_api_token" type="password" placeholder="${contract.cf_configured ? '•••••••• (ya configurado; deja vacío para mantener)' : 'Pega token con permiso Account Analytics Read'}"></label>
+      <div class="profile-alert full" id="maintMetricsError" role="alert" hidden></div>
       <div class="modal-actions full maint-modal-actions">
         <button type="button" class="button secondary" id="cancelMetricsBtn">Cancelar</button>
         <div class="profile-actions-right">
@@ -284,6 +285,8 @@ function openMetricsConfigModal(contract, period, metric) {
   dialog.querySelector('#cancelMetricsBtn').onclick = () => dialog.close();
   dialog.querySelector('#maintMetricsForm').onsubmit = async e => {
     e.preventDefault();
+    const errBox = dialog.querySelector('#maintMetricsError');
+    if (errBox) { errBox.hidden = true; errBox.textContent = ''; }
     const mode = e.submitter?.dataset?.mode || 'save';
     const v = Object.fromEntries(new FormData(e.currentTarget));
     const cfAccountId = String(v.cf_account_id || '').trim();
@@ -354,6 +357,10 @@ function openMetricsConfigModal(contract, period, metric) {
       }
       await renderMaintenance();
     } catch (err) {
+      if (errBox) {
+        errBox.textContent = err.message || 'No se pudo consultar Cloudflare.';
+        errBox.hidden = false;
+      }
       notify(err.message);
       if (cfChanged) await renderMaintenance();
     }
@@ -533,6 +540,7 @@ async function renderMaintenance() {
           <span class="status-dot ${(c.cf_configured && (c.cf_account_id || c.cf_account_configured)) || m ? 'ok' : ''}"></span>
           <strong>${c.cf_configured && (c.cf_account_id || c.cf_account_configured) ? `Conectado${c.cf_worker_name ? ` · Worker ${esc(c.cf_worker_name)}` : ''}${c.cf_from_env ? ' · Servidor' : ''}` : c.cf_configured ? 'Falta Account ID' : (c.cf_account_id || c.cf_account_configured) ? 'Falta Token API' : m ? 'Medición registrada' : 'Sin medición'}</strong>
         </div>
+        <div class="profile-alert" id="maintCfError" role="alert" hidden></div>
         <p class="maint-note">· ${esc(c.cf_description || 'Solicitudes, errores y base de datos del sistema del cliente')}</p>
         <div class="table-wrap">
           <table class="maint-metrics-table">
@@ -550,6 +558,7 @@ async function renderMaintenance() {
         </div>
         <div class="maint-cf-footnote">
           <p>${m ? `Días completos recopilados: ${m.days_collected} de ${m.days_expected}.` : 'Todavía no hay días recopilados en este período.'}</p>
+          ${m?.note && m.note !== 'Medición sincronizada desde Cloudflare.' ? `<p class="muted">${esc(m.note)}</p>` : ''}
           ${isCurrentMonth ? '<p>El mes todavía está en curso. Este resumen no representa su cierre. Incluye el día actual parcial; las cifras pueden cambiar.</p>' : ''}
           ${m?.last_measured_at ? `<p>▸ Última medición ${esc(m.last_measured_at)}</p>` : ''}
           <small class="muted">Zona horaria: Chile continental. Estas mediciones son informativas del servicio y no generan cargos extra.</small>
@@ -612,7 +621,9 @@ async function renderMaintenance() {
 
     $('#maintCheckCfBtn').onclick = async () => {
       const btn = $('#maintCheckCfBtn');
+      const errBox = $('#maintCfError');
       const prevLabel = btn.textContent;
+      if (errBox) { errBox.hidden = true; errBox.textContent = ''; }
       btn.disabled = true;
       btn.textContent = 'Consultando...';
       try {
@@ -623,6 +634,10 @@ async function renderMaintenance() {
         notify(res.message || 'Medición actualizada.');
         await renderMaintenance();
       } catch (err) {
+        if (errBox) {
+          errBox.textContent = err.message || 'No se pudo consultar Cloudflare.';
+          errBox.hidden = false;
+        }
         notify(err.message);
       } finally {
         if (btn.isConnected) {
