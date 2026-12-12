@@ -401,6 +401,108 @@ const WORKSHOP_TABLES = [
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
   )`],
 ];
+const WORKSHOP_COLUMNS = {
+  maintenance_contracts: [
+    ['client_id', 'INTEGER REFERENCES clients(id) ON DELETE SET NULL'],
+    ['company_name', "TEXT NOT NULL DEFAULT ''"],
+    ['contact_name', "TEXT NOT NULL DEFAULT ''"],
+    ['contact_phone', "TEXT NOT NULL DEFAULT ''"],
+    ['contact_email', "TEXT NOT NULL DEFAULT ''"],
+    ['plan_name', "TEXT NOT NULL DEFAULT 'Plan Integral'"],
+    ['monthly_fee', 'INTEGER NOT NULL DEFAULT 0'],
+    ['start_date', "TEXT NOT NULL DEFAULT ''"],
+    ['notes', "TEXT NOT NULL DEFAULT ''"],
+    ['cf_label', "TEXT NOT NULL DEFAULT ''"],
+    ['cf_description', "TEXT NOT NULL DEFAULT ''"],
+    ['cf_account_id', "TEXT NOT NULL DEFAULT ''"],
+    ['cf_worker_name', "TEXT NOT NULL DEFAULT ''"],
+    ['cf_d1_id', "TEXT NOT NULL DEFAULT ''"],
+    ['cf_api_token', "TEXT NOT NULL DEFAULT ''"],
+    ['created_at', "TEXT NOT NULL DEFAULT ''"],
+  ],
+  maintenance_interventions: [
+    ['contract_id', 'INTEGER NOT NULL DEFAULT 0'],
+    ['work_date', "TEXT NOT NULL DEFAULT ''"],
+    ['category', "TEXT NOT NULL DEFAULT 'Soporte'"],
+    ['description', "TEXT NOT NULL DEFAULT ''"],
+    ['duration_minutes', 'INTEGER NOT NULL DEFAULT 60'],
+    ['backups_count', 'INTEGER NOT NULL DEFAULT 0'],
+    ['notes', "TEXT NOT NULL DEFAULT ''"],
+    ['created_at', "TEXT NOT NULL DEFAULT ''"],
+  ],
+  maintenance_charges: [
+    ['contract_id', 'INTEGER NOT NULL DEFAULT 0'],
+    ['period', "TEXT NOT NULL DEFAULT ''"],
+    ['amount', 'INTEGER NOT NULL DEFAULT 0'],
+    ['due_date', "TEXT NOT NULL DEFAULT ''"],
+    ['paid_amount', 'INTEGER NOT NULL DEFAULT 0'],
+    ['status', "TEXT NOT NULL DEFAULT 'Pendiente'"],
+    ['notes', "TEXT NOT NULL DEFAULT ''"],
+    ['created_at', "TEXT NOT NULL DEFAULT ''"],
+  ],
+  maintenance_payments: [
+    ['charge_id', 'INTEGER NOT NULL DEFAULT 0'],
+    ['contract_id', 'INTEGER NOT NULL DEFAULT 0'],
+    ['amount', 'INTEGER NOT NULL DEFAULT 0'],
+    ['method', "TEXT NOT NULL DEFAULT 'Transferencia'"],
+    ['paid_at', "TEXT NOT NULL DEFAULT ''"],
+    ['notes', "TEXT NOT NULL DEFAULT ''"],
+    ['created_at', "TEXT NOT NULL DEFAULT ''"],
+  ],
+  maintenance_metrics: [
+    ['contract_id', 'INTEGER NOT NULL DEFAULT 0'],
+    ['period', "TEXT NOT NULL DEFAULT ''"],
+    ['source', "TEXT NOT NULL DEFAULT 'manual'"],
+    ['requests', 'INTEGER NOT NULL DEFAULT 0'],
+    ['worker_errors', 'INTEGER NOT NULL DEFAULT 0'],
+    ['d1_rows_read', 'INTEGER NOT NULL DEFAULT 0'],
+    ['d1_rows_written', 'INTEGER NOT NULL DEFAULT 0'],
+    ['d1_read_queries', 'INTEGER NOT NULL DEFAULT 0'],
+    ['d1_write_queries', 'INTEGER NOT NULL DEFAULT 0'],
+    ['d1_storage_mb', 'REAL NOT NULL DEFAULT 0'],
+    ['days_collected', 'INTEGER NOT NULL DEFAULT 0'],
+    ['days_expected', 'INTEGER NOT NULL DEFAULT 0'],
+    ['last_measured_at', "TEXT NOT NULL DEFAULT ''"],
+    ['note', "TEXT NOT NULL DEFAULT ''"],
+  ],
+  expenses: [
+    ['description', "TEXT NOT NULL DEFAULT ''"],
+    ['category', "TEXT NOT NULL DEFAULT 'Repuestos'"],
+    ['amount', 'INTEGER NOT NULL DEFAULT 0'],
+    ['expense_date', "TEXT NOT NULL DEFAULT ''"],
+    ['method', "TEXT NOT NULL DEFAULT 'Transferencia'"],
+    ['notes', "TEXT NOT NULL DEFAULT ''"],
+    ['created_at', "TEXT NOT NULL DEFAULT ''"],
+  ],
+  job_parts: [
+    ['job_id', 'INTEGER NOT NULL DEFAULT 0'],
+    ['inventory_id', 'INTEGER REFERENCES inventory(id) ON DELETE SET NULL'],
+    ['part_name', "TEXT NOT NULL DEFAULT ''"],
+    ['quantity', 'INTEGER NOT NULL DEFAULT 1'],
+    ['unit_cost', 'INTEGER NOT NULL DEFAULT 0'],
+    ['created_at', "TEXT NOT NULL DEFAULT ''"],
+  ],
+  job_intake: [
+    ['device_model', "TEXT NOT NULL DEFAULT ''"],
+    ['device_serial', "TEXT NOT NULL DEFAULT ''"],
+    ['accessories', "TEXT NOT NULL DEFAULT ''"],
+    ['checklist_json', "TEXT NOT NULL DEFAULT '[]'"],
+    ['warranty_days', 'INTEGER NOT NULL DEFAULT 30'],
+    ['updated_at', "TEXT NOT NULL DEFAULT ''"],
+  ],
+  quotes: [
+    ['client_id', 'INTEGER REFERENCES clients(id) ON DELETE SET NULL'],
+    ['title', "TEXT NOT NULL DEFAULT ''"],
+    ['type', "TEXT NOT NULL DEFAULT 'Técnico'"],
+    ['description', "TEXT NOT NULL DEFAULT ''"],
+    ['amount', 'INTEGER NOT NULL DEFAULT 0'],
+    ['valid_until', "TEXT NOT NULL DEFAULT ''"],
+    ['status', "TEXT NOT NULL DEFAULT 'Borrador'"],
+    ['converted_target', "TEXT NOT NULL DEFAULT ''"],
+    ['notes', "TEXT NOT NULL DEFAULT ''"],
+    ['created_at', "TEXT NOT NULL DEFAULT ''"],
+  ],
+};
 async function ensureWorkshopTables(env) {
   if (workshopReadyDbs.has(env.DB)) return;
   let existing = new Set();
@@ -415,6 +517,18 @@ async function ensureWorkshopTables(env) {
   for (const [tableName, ddl] of WORKSHOP_TABLES) {
     if (!existing.has(tableName)) {
       await env.DB.prepare(ddl).run();
+    } else if (WORKSHOP_COLUMNS[tableName]) {
+      try {
+        const info = await env.DB.prepare(`PRAGMA table_info("${tableName}")`).all();
+        const cols = new Set((info.results || []).map(col => col.name));
+        for (const [colName, colDef] of WORKSHOP_COLUMNS[tableName]) {
+          if (!cols.has(colName)) {
+            await env.DB.prepare(`ALTER TABLE "${tableName}" ADD COLUMN ${colName} ${colDef}`).run();
+          }
+        }
+      } catch (err) {
+        console.error(`Column check failed for ${tableName}:`, err);
+      }
     }
   }
   workshopReadyDbs.add(env.DB);
@@ -1412,7 +1526,8 @@ const appWorker = {
     } catch (cause) {
       console.error('TecPhone Pro Worker error:', cause);
       if(cause.status)return error(cause.message,cause.status);
-      return error('No se pudo completar la solicitud.', 500);
+      const detail = String(cause?.message || '').replace(/\s+/g, ' ').trim().slice(0, 160);
+      return error(detail ? `No se pudo completar la solicitud (${detail}).` : 'No se pudo completar la solicitud.', 500);
     }
   }
 };
