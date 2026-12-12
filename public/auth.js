@@ -6,6 +6,19 @@ let removeCurrentPhoto = false;
 let pendingAvatarDataUrl = '';
 
 const DEFAULT_PHOTO_HINT = 'PNG, JPG o WebP · Ajuste automático a 256×256 px';
+const AUTH_HINT_KEY = 'servitec-auth-hint';
+const CAPS_HINT_KEY = 'servitec-caps-hint';
+function readHint(key) { try { const raw = localStorage.getItem(key); return raw ? JSON.parse(raw) : null; } catch { return null; } }
+function writeHint(key, val) { try { if (val) localStorage.setItem(key, JSON.stringify(val)); else localStorage.removeItem(key); } catch {} }
+(() => {
+  const userHint = readHint(AUTH_HINT_KEY);
+  const capsHint = readHint(CAPS_HINT_KEY);
+  if (capsHint && typeof capsHint === 'object') window.__authCaps = capsHint;
+  if (userHint?.username && authGate) {
+    applyProfile(userHint);
+    authGate.hidden = true;
+  }
+})();
 const EYE_OPEN_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>';
 const EYE_OFF_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>';
 
@@ -358,7 +371,7 @@ authGate?.addEventListener('touchend', event => {
   startAuthSlideTimer();
 }, { passive: true });
 
-async function checkAuth(retries = 3) {
+async function checkAuth(retries = 2) {
   for (let attempt = 0; attempt <= retries; attempt++) {
     try {
       const response = await fetch('/api/auth/status', { credentials: 'same-origin', cache: 'no-store' });
@@ -366,20 +379,31 @@ async function checkAuth(retries = 3) {
       if (!contentType.includes('application/json')) throw new Error('Servidor iniciando');
       const status = await response.json();
       if (!response.ok) throw new Error(status.error || 'No se pudo comprobar la sesión.');
+      if (status.capabilities && typeof status.capabilities === 'object') {
+        window.__authCaps = status.capabilities;
+        writeHint(CAPS_HINT_KEY, status.capabilities);
+      }
       if (status.authenticated) {
         applyProfile(status.user);
-        if (status.user.must_change_password) { renderAuth(status); return false; }
+        if (status.user.must_change_password) {
+          writeHint(AUTH_HINT_KEY, null);
+          renderAuth(status);
+          return false;
+        }
+        writeHint(AUTH_HINT_KEY, { username: status.user.username, avatar_data_url: status.user.avatar_data_url || '' });
         stopAuthSlideTimer();
         authGate.hidden = true;
         return true;
       }
+      writeHint(AUTH_HINT_KEY, null);
       renderAuth(status);
       return false;
     } catch (error) {
       if (attempt < retries) {
-        await new Promise(resolve => setTimeout(resolve, 750));
+        await new Promise(resolve => setTimeout(resolve, 350));
         continue;
       }
+      writeHint(AUTH_HINT_KEY, null);
       renderAuth({ connectionError: true }, authMessage('No se pudo verificar la sesión en este momento. Intenta de nuevo en unos segundos.'));
       return false;
     }
@@ -444,7 +468,16 @@ document.addEventListener('submit', async event => {
         throw new Error('La sesión se validó, pero el navegador bloqueó la cookie en esta vista. Abre la app en una pestaña independiente.');
       }
       applyProfile(verify.user);
-      if (verify.user.must_change_password) { renderAuth(verify); return; }
+      if (verify.capabilities && typeof verify.capabilities === 'object') {
+        window.__authCaps = verify.capabilities;
+        writeHint(CAPS_HINT_KEY, verify.capabilities);
+      }
+      if (verify.user.must_change_password) {
+        writeHint(AUTH_HINT_KEY, null);
+        renderAuth(verify);
+        return;
+      }
+      writeHint(AUTH_HINT_KEY, { username: verify.user.username, avatar_data_url: verify.user.avatar_data_url || '' });
       stopAuthSlideTimer();
       authGate.hidden = true;
       window.__authReady = Promise.resolve(true);
@@ -502,7 +535,7 @@ document.getElementById('cancelProfile')?.addEventListener('click', () => profil
 profileDialog.addEventListener('click', event => { if (event.target === profileDialog) profileDialog.close(); });
 
 document.getElementById('logoutButton').addEventListener('click', async () => {
-  try { localStorage.removeItem('servitec-active-page'); } catch {}
+  try { localStorage.removeItem('servitec-active-page'); localStorage.removeItem(AUTH_HINT_KEY); } catch {}
   await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
   location.reload();
 });
