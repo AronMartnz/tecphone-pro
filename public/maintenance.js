@@ -113,6 +113,88 @@ function openMaintenancePdf(data) {
   dialog.showModal();
 }
 
+function openMaintPaymentPdf(contract, payment, charge) {
+  const dialog = $('#documentDialog');
+  const code = `CM-${String(payment.id).padStart(4, '0')}`;
+  const period = payment.period || charge?.period || (payment.paid_at || '').slice(0, 7);
+  const periodLabel = period ? formatPeriodLabel(period) : 'Mantenimiento mensual';
+  const issued = new Intl.DateTimeFormat('es-CL', { day: 'numeric', month: 'long', year: 'numeric' }).format(new Date());
+  const summaryText = [
+    `*ServiTec Pro — Comprobante de Pago #${code}*`,
+    `Cliente: ${contract.company_name}${contract.contact_name ? ` (${contract.contact_name})` : ''}`,
+    `Plan: ${contract.plan_name}`,
+    `Período: ${periodLabel}`,
+    `Fecha de pago: ${date(payment.paid_at)}`,
+    `Método: ${payment.method || 'Transferencia'}`,
+    `Monto pagado: ${money(payment.amount)} CLP`,
+  ].join('\n');
+
+  const sheetHtml = `
+    <article id="printableDocument" class="doc-sheet">
+      <header class="doc-header">
+        <div class="doc-brand"><img src="/app-icon.png" alt="ServiTec Pro"><div><strong>ServiTec Pro</strong><span>Mantenimientos mensuales</span></div></div>
+        <div class="doc-folio"><small>COMPROBANTE DE PAGO</small><strong>#${code}</strong><span>Emitido el ${esc(issued)}</span></div>
+      </header>
+      <div class="doc-parties">
+        <div>
+          <small>Cliente / Contrato</small>
+          <b>${esc(contract.company_name)}${contract.contact_name ? ` · ${esc(contract.contact_name)}` : ''}</b>
+          ${contract.contact_phone ? `<span>${esc(contract.contact_phone)}</span>` : ''}
+          ${contract.contact_email ? `<span>${esc(contract.contact_email)}</span>` : ''}
+        </div>
+        <div>
+          <small>Datos del pago</small>
+          <b>Estado: ${esc(charge?.status || 'Pagado')}</b>
+          <span>Método: ${esc(payment.method || 'Transferencia')}</span>
+          <span>Fecha de pago: ${esc(date(payment.paid_at))}</span>
+        </div>
+      </div>
+      <table class="doc-table">
+        <thead><tr><th>Concepto</th><th>Período</th><th>Cobro</th><th class="num-head">Monto pagado</th></tr></thead>
+        <tbody>
+          <tr>
+            <td><b>${esc(contract.plan_name || 'Plan Integral')} · Mantenimiento mensual</b>${payment.notes ? `<br><small>${esc(payment.notes)}</small>` : ''}</td>
+            <td>${esc(periodLabel)}</td>
+            <td>Cobro #${payment.charge_id || '—'}</td>
+            <td class="num-cell tabular">${money(payment.amount)}</td>
+          </tr>
+        </tbody>
+      </table>
+      <div class="doc-total"><span>Total pagado</span><strong class="tabular">${money(payment.amount)}</strong></div>
+      <footer class="doc-footer">
+        <span>Documento de cobro no tributario. No es boleta ni factura del SII.</span>
+        <span>${esc(contract.notes || 'Mensualidad fija.')}</span>
+      </footer>
+    </article>`;
+
+  dialog.innerHTML = `
+    <div class="doc-toolbar">
+      <h2 id="docTitle" class="doc-bar-title">Comprobante de pago · #${code}</h2>
+      <div class="doc-toolbar-actions">
+        <button type="button" class="button secondary button-sm" id="copyMaintPayBtn">Copiar resumen</button>
+        <button type="button" class="button primary button-sm" id="printMaintPayPdfBtn">⎙ Guardar / Imprimir PDF</button>
+        <button type="button" class="icon-button" id="closeDocDialog" aria-label="Cerrar">✕</button>
+      </div>
+    </div>
+    <div class="doc-preview-wrap">${sheetHtml}</div>`;
+
+  dialog.querySelector('#closeDocDialog').onclick = () => dialog.close();
+  dialog.querySelector('#copyMaintPayBtn').onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(summaryText);
+      notify('Comprobante copiado al portapapeles.');
+    } catch {
+      notify('No se pudo copiar automáticamente.');
+    }
+  };
+  dialog.querySelector('#printMaintPayPdfBtn').onclick = () => {
+    const mount = $('#printMount');
+    if (mount) mount.innerHTML = dialog.querySelector('#printableDocument').outerHTML;
+    window.print();
+  };
+  dialog.showModal();
+}
+
 function openContractModal(contract = null) {
   const dialog = $('#detailDialog');
   const isEdit = Boolean(contract);
@@ -606,7 +688,11 @@ async function renderMaintenance() {
         <h3 class="maint-subhead">Pagos recibidos</h3>
         <div class="maint-payments-list">
           ${data.payments.length
-            ? data.payments.map(p => `<div class="maint-payment-row">${esc(date(p.paid_at))} · Cobro #${p.charge_id} · <strong class="tabular">${money(p.amount)}</strong> · ${esc(String(p.method || '').toLowerCase())}</div>`).join('')
+            ? data.payments.map(p => `
+              <div class="maint-payment-row">
+                <span class="maint-payment-info">${esc(date(p.paid_at))} · Cobro #${p.charge_id}${p.period ? ` (${esc(p.period)})` : ''} · <strong class="tabular">${money(p.amount)}</strong> · ${esc(String(p.method || '').toLowerCase())}</span>
+                <button type="button" class="button secondary button-sm maint-pay-pdf" data-id="${p.id}">⎙ Descargar PDF</button>
+              </div>`).join('')
             : `<p class="maint-note">Aún no se registran pagos recibidos.</p>`}
         </div>
       </section>`;
@@ -711,6 +797,14 @@ async function renderMaintenance() {
           notify('Cobro eliminado.');
           await renderMaintenance();
         } catch (err) { notify(err.message); }
+      };
+    });
+    document.querySelectorAll('.maint-pay-pdf').forEach(btn => {
+      btn.onclick = () => {
+        const payment = data.payments.find(p => p.id === Number(btn.dataset.id));
+        if (!payment) return;
+        const charge = data.charges.find(ch => ch.id === payment.charge_id) || null;
+        openMaintPaymentPdf(c, payment, charge);
       };
     });
   } catch (e) {
