@@ -758,16 +758,16 @@ app.put('/api/maintenance/metrics', (req, res) => {
   }
   const last_measured_at = String(b.last_measured_at || new Date().toISOString().slice(0, 10)).trim();
   if (!validIsoDate(last_measured_at)) return res.status(400).json({ error: 'La fecha de medición no es válida.' });
-  const existingMetric = db.prepare('SELECT id FROM maintenance_metrics WHERE contract_id=? AND period=? ORDER BY id DESC LIMIT 1').get(contract_id, period);
+  const existingMetric = db.prepare('SELECT d1_storage_mb FROM maintenance_metrics WHERE contract_id=? AND period=? LIMIT 1').get(contract_id, period);
   if (existingMetric) {
-    db.prepare(`UPDATE maintenance_metrics SET source='manual', requests=?, worker_errors=?, d1_rows_read=?, d1_rows_written=?, d1_read_queries=?, d1_write_queries=?, d1_storage_mb=?, days_collected=?, days_expected=?, last_measured_at=?, note=? WHERE id=?`)
-      .run(requests, worker_errors, d1_rows_read, d1_rows_written, d1_read_queries, d1_write_queries, d1_storage_mb, days_collected, days_expected, last_measured_at, String(b.note || '').slice(0, 500), existingMetric.id);
+    db.prepare(`UPDATE maintenance_metrics SET source='manual', requests=?, worker_errors=?, d1_rows_read=?, d1_rows_written=?, d1_read_queries=?, d1_write_queries=?, d1_storage_mb=?, days_collected=?, days_expected=?, last_measured_at=?, note=? WHERE contract_id=? AND period=?`)
+      .run(requests, worker_errors, d1_rows_read, d1_rows_written, d1_read_queries, d1_write_queries, d1_storage_mb, days_collected, days_expected, last_measured_at, String(b.note || '').slice(0, 500), contract_id, period);
   } else {
     db.prepare(`INSERT INTO maintenance_metrics (contract_id,period,source,requests,worker_errors,d1_rows_read,d1_rows_written,d1_read_queries,d1_write_queries,d1_storage_mb,days_collected,days_expected,last_measured_at,note)
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
       .run(contract_id, period, 'manual', requests, worker_errors, d1_rows_read, d1_rows_written, d1_read_queries, d1_write_queries, d1_storage_mb, days_collected, days_expected, last_measured_at, String(b.note || '').slice(0, 500));
   }
-  res.json(db.prepare('SELECT * FROM maintenance_metrics WHERE contract_id=? AND period=? ORDER BY id DESC LIMIT 1').get(contract_id, period));
+  res.json(db.prepare('SELECT * FROM maintenance_metrics WHERE contract_id=? AND period=? LIMIT 1').get(contract_id, period));
 });
 
 app.post('/api/maintenance/contracts/:id/metrics/check', async (req, res) => {
@@ -863,17 +863,17 @@ app.post('/api/maintenance/contracts/:id/metrics/check', async (req, res) => {
     ? `Sincronización parcial desde Cloudflare (${!d1Outcome.ok ? 'D1 sin acceso o fuera de ventana de 31 días' : 'Worker sin acceso'}).`
     : 'Medición sincronizada desde Cloudflare.';
 
-  const existing = db.prepare('SELECT id, d1_storage_mb FROM maintenance_metrics WHERE contract_id=? AND period=? ORDER BY id DESC LIMIT 1').get(id, period);
+  const existing = db.prepare('SELECT d1_storage_mb FROM maintenance_metrics WHERE contract_id=? AND period=? LIMIT 1').get(id, period);
   const finalStorage = d1_storage_mb > 0 ? d1_storage_mb : Number(existing?.d1_storage_mb || 0);
   if (existing) {
-    db.prepare(`UPDATE maintenance_metrics SET source='cloudflare', requests=?, worker_errors=?, d1_rows_read=?, d1_rows_written=?, d1_read_queries=?, d1_write_queries=?, d1_storage_mb=?, days_collected=?, days_expected=?, last_measured_at=?, note=? WHERE id=?`)
-      .run(requests, worker_errors, d1_rows_read, d1_rows_written, d1_read_queries, d1_write_queries, finalStorage, daysElapsed, daysElapsed, today, note, existing.id);
+    db.prepare(`UPDATE maintenance_metrics SET source='cloudflare', requests=?, worker_errors=?, d1_rows_read=?, d1_rows_written=?, d1_read_queries=?, d1_write_queries=?, d1_storage_mb=?, days_collected=?, days_expected=?, last_measured_at=?, note=? WHERE contract_id=? AND period=?`)
+      .run(requests, worker_errors, d1_rows_read, d1_rows_written, d1_read_queries, d1_write_queries, finalStorage, daysElapsed, daysElapsed, today, note, id, period);
   } else {
     db.prepare(`INSERT INTO maintenance_metrics (contract_id,period,source,requests,worker_errors,d1_rows_read,d1_rows_written,d1_read_queries,d1_write_queries,d1_storage_mb,days_collected,days_expected,last_measured_at,note)
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
       .run(id, period, 'cloudflare', requests, worker_errors, d1_rows_read, d1_rows_written, d1_read_queries, d1_write_queries, finalStorage, daysElapsed, daysElapsed, today, note);
   }
-  const metric = db.prepare('SELECT * FROM maintenance_metrics WHERE contract_id=? AND period=? ORDER BY id DESC LIMIT 1').get(id, period);
+  const metric = db.prepare('SELECT * FROM maintenance_metrics WHERE contract_id=? AND period=? LIMIT 1').get(id, period);
   const message = (!workerOutcome.ok || !d1Outcome.ok)
     ? `Métricas actualizadas parcialmente (${!d1Outcome.ok ? `D1: ${d1Outcome.error}` : `Worker: ${workerOutcome.error}`}).`
     : 'Métricas actualizadas desde Cloudflare.';
