@@ -166,14 +166,15 @@ async function incomeReport(env, request) {
   const filter = month === 'all' ? '' : " AND substr(COALESCE(p.paid_at,''),1,7)=?";
   const expFilter = month === 'all' ? '' : " WHERE substr(expense_date,1,7)=?";
   const params = month === 'all' ? [] : [month];
+  const bindParams = stmt => (params.length ? stmt.bind(...params) : stmt);
   const [summary, expSummary, rows, expenseRows] = await Promise.all([
-    env.DB.prepare(`SELECT COALESCE(sum(p.amount),0) AS total, count(*) AS count FROM payments p WHERE p.status='Pagado'${filter}`).bind(...params).first(),
-    env.DB.prepare(`SELECT COALESCE(sum(amount),0) AS total, count(*) AS count FROM expenses${expFilter}`).bind(...params).first(),
-    env.DB.prepare(`SELECT p.*, clients.name AS client_name, jobs.title AS job_title
+    bindParams(env.DB.prepare(`SELECT COALESCE(sum(p.amount),0) AS total, count(*) AS count FROM payments p WHERE p.status='Pagado'${filter}`)).first(),
+    bindParams(env.DB.prepare(`SELECT COALESCE(sum(amount),0) AS total, count(*) AS count FROM expenses${expFilter}`)).first(),
+    bindParams(env.DB.prepare(`SELECT p.*, clients.name AS client_name, jobs.title AS job_title
       FROM payments p LEFT JOIN clients ON clients.id=p.client_id LEFT JOIN jobs ON jobs.id=p.job_id
       WHERE p.status='Pagado'${filter}
-      ORDER BY CASE WHEN p.paid_at='' THEN 1 ELSE 0 END, p.paid_at DESC, p.id DESC`).bind(...params).all(),
-    env.DB.prepare(`SELECT * FROM expenses${expFilter} ORDER BY expense_date DESC, id DESC`).bind(...params).all()
+      ORDER BY CASE WHEN p.paid_at='' THEN 1 ELSE 0 END, p.paid_at DESC, p.id DESC`)).all(),
+    bindParams(env.DB.prepare(`SELECT * FROM expenses${expFilter} ORDER BY expense_date DESC, id DESC`)).all()
   ]);
   const total = Number(summary.total) || 0;
   const expensesTotal = Number(expSummary.total) || 0;
@@ -251,121 +252,135 @@ function sanitizeContract(row) {
 }
 
 const workshopReadyDbs = new WeakSet();
+const WORKSHOP_TABLES = [
+  ['maintenance_contracts', `CREATE TABLE IF NOT EXISTS maintenance_contracts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    client_id INTEGER REFERENCES clients(id) ON DELETE SET NULL,
+    company_name TEXT NOT NULL,
+    contact_name TEXT NOT NULL DEFAULT '',
+    contact_phone TEXT NOT NULL DEFAULT '',
+    contact_email TEXT NOT NULL DEFAULT '',
+    plan_name TEXT NOT NULL DEFAULT 'Plan Integral',
+    monthly_fee INTEGER NOT NULL DEFAULT 0,
+    start_date TEXT NOT NULL DEFAULT '',
+    notes TEXT NOT NULL DEFAULT '',
+    cf_label TEXT NOT NULL DEFAULT '',
+    cf_description TEXT NOT NULL DEFAULT '',
+    cf_account_id TEXT NOT NULL DEFAULT '',
+    cf_worker_name TEXT NOT NULL DEFAULT '',
+    cf_d1_id TEXT NOT NULL DEFAULT '',
+    cf_api_token TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  )`],
+  ['maintenance_interventions', `CREATE TABLE IF NOT EXISTS maintenance_interventions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    contract_id INTEGER NOT NULL REFERENCES maintenance_contracts(id) ON DELETE CASCADE,
+    work_date TEXT NOT NULL,
+    category TEXT NOT NULL DEFAULT 'Soporte',
+    description TEXT NOT NULL,
+    duration_minutes INTEGER NOT NULL DEFAULT 60,
+    backups_count INTEGER NOT NULL DEFAULT 0,
+    notes TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  )`],
+  ['maintenance_charges', `CREATE TABLE IF NOT EXISTS maintenance_charges (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    contract_id INTEGER NOT NULL REFERENCES maintenance_contracts(id) ON DELETE CASCADE,
+    period TEXT NOT NULL,
+    amount INTEGER NOT NULL DEFAULT 0,
+    due_date TEXT NOT NULL,
+    paid_amount INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'Pendiente',
+    notes TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(contract_id, period)
+  )`],
+  ['maintenance_payments', `CREATE TABLE IF NOT EXISTS maintenance_payments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    charge_id INTEGER NOT NULL REFERENCES maintenance_charges(id) ON DELETE CASCADE,
+    contract_id INTEGER NOT NULL REFERENCES maintenance_contracts(id) ON DELETE CASCADE,
+    amount INTEGER NOT NULL DEFAULT 0,
+    method TEXT NOT NULL DEFAULT 'Transferencia',
+    paid_at TEXT NOT NULL,
+    notes TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  )`],
+  ['maintenance_metrics', `CREATE TABLE IF NOT EXISTS maintenance_metrics (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    contract_id INTEGER NOT NULL REFERENCES maintenance_contracts(id) ON DELETE CASCADE,
+    period TEXT NOT NULL,
+    source TEXT NOT NULL DEFAULT 'manual',
+    requests INTEGER NOT NULL DEFAULT 0,
+    worker_errors INTEGER NOT NULL DEFAULT 0,
+    d1_rows_read INTEGER NOT NULL DEFAULT 0,
+    d1_rows_written INTEGER NOT NULL DEFAULT 0,
+    d1_read_queries INTEGER NOT NULL DEFAULT 0,
+    d1_write_queries INTEGER NOT NULL DEFAULT 0,
+    d1_storage_mb REAL NOT NULL DEFAULT 0,
+    days_collected INTEGER NOT NULL DEFAULT 0,
+    days_expected INTEGER NOT NULL DEFAULT 0,
+    last_measured_at TEXT NOT NULL DEFAULT '',
+    note TEXT NOT NULL DEFAULT '',
+    UNIQUE(contract_id, period)
+  )`],
+  ['expenses', `CREATE TABLE IF NOT EXISTS expenses (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    description TEXT NOT NULL,
+    category TEXT NOT NULL DEFAULT 'Repuestos',
+    amount INTEGER NOT NULL DEFAULT 0,
+    expense_date TEXT NOT NULL,
+    method TEXT NOT NULL DEFAULT 'Transferencia',
+    notes TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  )`],
+  ['job_parts', `CREATE TABLE IF NOT EXISTS job_parts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+    inventory_id INTEGER REFERENCES inventory(id) ON DELETE SET NULL,
+    part_name TEXT NOT NULL,
+    quantity INTEGER NOT NULL DEFAULT 1,
+    unit_cost INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  )`],
+  ['job_intake', `CREATE TABLE IF NOT EXISTS job_intake (
+    job_id INTEGER PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
+    device_model TEXT NOT NULL DEFAULT '',
+    device_serial TEXT NOT NULL DEFAULT '',
+    accessories TEXT NOT NULL DEFAULT '',
+    checklist_json TEXT NOT NULL DEFAULT '[]',
+    warranty_days INTEGER NOT NULL DEFAULT 30,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  )`],
+  ['quotes', `CREATE TABLE IF NOT EXISTS quotes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    client_id INTEGER REFERENCES clients(id) ON DELETE SET NULL,
+    title TEXT NOT NULL,
+    type TEXT NOT NULL DEFAULT 'Técnico',
+    description TEXT NOT NULL DEFAULT '',
+    amount INTEGER NOT NULL DEFAULT 0,
+    valid_until TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'Borrador',
+    converted_target TEXT NOT NULL DEFAULT '',
+    notes TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  )`],
+];
 async function ensureWorkshopTables(env) {
   if (workshopReadyDbs.has(env.DB)) return;
-  await env.DB.batch([
-    env.DB.prepare(`CREATE TABLE IF NOT EXISTS maintenance_contracts (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      client_id INTEGER REFERENCES clients(id) ON DELETE SET NULL,
-      company_name TEXT NOT NULL,
-      contact_name TEXT NOT NULL DEFAULT '',
-      contact_phone TEXT NOT NULL DEFAULT '',
-      contact_email TEXT NOT NULL DEFAULT '',
-      plan_name TEXT NOT NULL DEFAULT 'Plan Integral',
-      monthly_fee INTEGER NOT NULL DEFAULT 0,
-      start_date TEXT NOT NULL DEFAULT '',
-      notes TEXT NOT NULL DEFAULT '',
-      cf_label TEXT NOT NULL DEFAULT '',
-      cf_description TEXT NOT NULL DEFAULT '',
-      cf_account_id TEXT NOT NULL DEFAULT '',
-      cf_worker_name TEXT NOT NULL DEFAULT '',
-      cf_d1_id TEXT NOT NULL DEFAULT '',
-      cf_api_token TEXT NOT NULL DEFAULT '',
-      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-    )`),
-    env.DB.prepare(`CREATE TABLE IF NOT EXISTS maintenance_interventions (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      contract_id INTEGER NOT NULL REFERENCES maintenance_contracts(id) ON DELETE CASCADE,
-      work_date TEXT NOT NULL,
-      category TEXT NOT NULL DEFAULT 'Soporte',
-      description TEXT NOT NULL,
-      duration_minutes INTEGER NOT NULL DEFAULT 60,
-      backups_count INTEGER NOT NULL DEFAULT 0,
-      notes TEXT NOT NULL DEFAULT '',
-      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-    )`),
-    env.DB.prepare(`CREATE TABLE IF NOT EXISTS maintenance_charges (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      contract_id INTEGER NOT NULL REFERENCES maintenance_contracts(id) ON DELETE CASCADE,
-      period TEXT NOT NULL,
-      amount INTEGER NOT NULL DEFAULT 0,
-      due_date TEXT NOT NULL,
-      paid_amount INTEGER NOT NULL DEFAULT 0,
-      status TEXT NOT NULL DEFAULT 'Pendiente',
-      notes TEXT NOT NULL DEFAULT '',
-      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-      UNIQUE(contract_id, period)
-    )`),
-    env.DB.prepare(`CREATE TABLE IF NOT EXISTS maintenance_payments (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      charge_id INTEGER NOT NULL REFERENCES maintenance_charges(id) ON DELETE CASCADE,
-      contract_id INTEGER NOT NULL REFERENCES maintenance_contracts(id) ON DELETE CASCADE,
-      amount INTEGER NOT NULL DEFAULT 0,
-      method TEXT NOT NULL DEFAULT 'Transferencia',
-      paid_at TEXT NOT NULL,
-      notes TEXT NOT NULL DEFAULT '',
-      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-    )`),
-    env.DB.prepare(`CREATE TABLE IF NOT EXISTS maintenance_metrics (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      contract_id INTEGER NOT NULL REFERENCES maintenance_contracts(id) ON DELETE CASCADE,
-      period TEXT NOT NULL,
-      source TEXT NOT NULL DEFAULT 'manual',
-      requests INTEGER NOT NULL DEFAULT 0,
-      worker_errors INTEGER NOT NULL DEFAULT 0,
-      d1_rows_read INTEGER NOT NULL DEFAULT 0,
-      d1_rows_written INTEGER NOT NULL DEFAULT 0,
-      d1_read_queries INTEGER NOT NULL DEFAULT 0,
-      d1_write_queries INTEGER NOT NULL DEFAULT 0,
-      d1_storage_mb REAL NOT NULL DEFAULT 0,
-      days_collected INTEGER NOT NULL DEFAULT 0,
-      days_expected INTEGER NOT NULL DEFAULT 0,
-      last_measured_at TEXT NOT NULL DEFAULT '',
-      note TEXT NOT NULL DEFAULT '',
-      UNIQUE(contract_id, period)
-    )`),
-    env.DB.prepare(`CREATE TABLE IF NOT EXISTS expenses (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      description TEXT NOT NULL,
-      category TEXT NOT NULL DEFAULT 'Repuestos',
-      amount INTEGER NOT NULL DEFAULT 0,
-      expense_date TEXT NOT NULL,
-      method TEXT NOT NULL DEFAULT 'Transferencia',
-      notes TEXT NOT NULL DEFAULT '',
-      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-    )`),
-    env.DB.prepare(`CREATE TABLE IF NOT EXISTS job_parts (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      job_id INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
-      inventory_id INTEGER REFERENCES inventory(id) ON DELETE SET NULL,
-      part_name TEXT NOT NULL,
-      quantity INTEGER NOT NULL DEFAULT 1,
-      unit_cost INTEGER NOT NULL DEFAULT 0,
-      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-    )`),
-    env.DB.prepare(`CREATE TABLE IF NOT EXISTS job_intake (
-      job_id INTEGER PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
-      device_model TEXT NOT NULL DEFAULT '',
-      device_serial TEXT NOT NULL DEFAULT '',
-      accessories TEXT NOT NULL DEFAULT '',
-      checklist_json TEXT NOT NULL DEFAULT '[]',
-      warranty_days INTEGER NOT NULL DEFAULT 30,
-      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-    )`),
-    env.DB.prepare(`CREATE TABLE IF NOT EXISTS quotes (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      client_id INTEGER REFERENCES clients(id) ON DELETE SET NULL,
-      title TEXT NOT NULL,
-      type TEXT NOT NULL DEFAULT 'Técnico',
-      description TEXT NOT NULL DEFAULT '',
-      amount INTEGER NOT NULL DEFAULT 0,
-      valid_until TEXT NOT NULL DEFAULT '',
-      status TEXT NOT NULL DEFAULT 'Borrador',
-      converted_target TEXT NOT NULL DEFAULT '',
-      notes TEXT NOT NULL DEFAULT '',
-      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-    )`)
-  ]);
+  let existing = new Set();
+  try {
+    const res = await env.DB.prepare(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('maintenance_contracts','maintenance_interventions','maintenance_charges','maintenance_payments','maintenance_metrics','expenses','job_parts','job_intake','quotes')"
+    ).all();
+    existing = new Set((res.results || []).map(row => row.name));
+  } catch {
+    existing = new Set();
+  }
+  for (const [tableName, ddl] of WORKSHOP_TABLES) {
+    if (!existing.has(tableName)) {
+      await env.DB.prepare(ddl).run();
+    }
+  }
   workshopReadyDbs.add(env.DB);
 }
 
@@ -769,7 +784,8 @@ async function handleExpenses(request, env, url) {
       params.push(month);
     }
     const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
-    const rows = await env.DB.prepare(`SELECT * FROM expenses ${where} ORDER BY expense_date DESC, id DESC`).bind(...params).all();
+    const stmt = env.DB.prepare(`SELECT * FROM expenses ${where} ORDER BY expense_date DESC, id DESC`);
+    const rows = await (params.length ? stmt.bind(...params) : stmt).all();
     return json(rows.results || []);
   }
   if (path === '/api/expenses' && request.method === 'POST') {
@@ -898,8 +914,9 @@ async function handleQuotes(request, env, url) {
     const q = (url.searchParams.get('q') || '').trim();
     const where = q ? "WHERE (quotes.title LIKE ? OR quotes.description LIKE ? OR quotes.notes LIKE ? OR COALESCE(clients.name,'') LIKE ?)" : '';
     const params = q ? [`%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`] : [];
-    const rows = await env.DB.prepare(`SELECT quotes.*, clients.name AS client_name, clients.phone AS client_phone, clients.email AS client_email, clients.address AS client_address
-      FROM quotes LEFT JOIN clients ON clients.id = quotes.client_id ${where} ORDER BY quotes.id DESC`).bind(...params).all();
+    const stmt = env.DB.prepare(`SELECT quotes.*, clients.name AS client_name, clients.phone AS client_phone, clients.email AS client_email, clients.address AS client_address
+      FROM quotes LEFT JOIN clients ON clients.id = quotes.client_id ${where} ORDER BY quotes.id DESC`);
+    const rows = await (params.length ? stmt.bind(...params) : stmt).all();
     return json(rows.results || []);
   }
   if (path === '/api/quotes' && request.method === 'POST') {
