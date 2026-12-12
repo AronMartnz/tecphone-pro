@@ -137,7 +137,8 @@ function reserveLoginAttempt(key) {
 app.get('/api/auth/status', (req,res) => {
   const user = db.prepare('SELECT id, username, avatar_data_url, session_version, must_change_password FROM app_users WHERE id=1').get();
   const session = user ? sessionUser(req) : null;
-  res.set('Cache-Control','no-store').json({ setupRequired: !user, setupAvailable: Boolean(appSetupKey && appSessionSecret.length >= 32), authenticated: Boolean(session), user: session ? {username:session.username,avatar_data_url:session.avatar_data_url,must_change_password:Boolean(session.must_change_password)} : undefined });
+  const capabilities = { income: true, backups: true, downloads: false, paymentRefresh: true, projectPayments: false };
+  res.set('Cache-Control','no-store').json({ setupRequired: !user, setupAvailable: Boolean(appSetupKey && appSessionSecret.length >= 32), authenticated: Boolean(session), user: session ? {username:session.username,avatar_data_url:session.avatar_data_url,must_change_password:Boolean(session.must_change_password)} : undefined, capabilities });
 });
 app.post('/api/auth/setup', async (req,res) => {
   if (!appSetupKey || appSessionSecret.length < 32) return res.status(503).json({error:'Configura APP_SETUP_KEY y APP_SESSION_SECRET en .env antes de crear la cuenta.'});
