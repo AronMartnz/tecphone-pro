@@ -751,8 +751,6 @@ async function migrateLegacyMaintenanceData(env, allTables, addedColsByTable = n
   const tableLowerMap = new Map(allTables.filter(t => SAFE_IDENT_RE.test(t)).map(t => [t.toLowerCase(), t]));
   const canonicalSet = new Set(Object.keys(LEGACY_TABLE_ALIASES));
   for (const [targetTable, aliases] of Object.entries(LEGACY_TABLE_ALIASES)) {
-    const existingCount = await env.DB.prepare(`SELECT count(*) AS n FROM "${targetTable}"`).first().catch(() => ({ n: 0 }));
-    if (Number(existingCount?.n) > 0) continue;
     let srcTable = aliases.map(a => tableLowerMap.get(a.toLowerCase())).find(Boolean);
     if (!srcTable && targetTable === 'maintenance_interventions') {
       const dynamicMatch = allTables.find(t =>
@@ -763,8 +761,11 @@ async function migrateLegacyMaintenanceData(env, allTables, addedColsByTable = n
       if (dynamicMatch) srcTable = dynamicMatch;
     }
     if (!srcTable) continue;
-    const srcCount = await env.DB.prepare(`SELECT count(*) AS n FROM "${srcTable}"`).first().catch(() => ({ n: 0 }));
-    if (!Number(srcCount?.n)) continue;
+    const [existingCount, srcCount] = await Promise.all([
+      env.DB.prepare(`SELECT count(*) AS n FROM "${targetTable}"`).first().catch(() => ({ n: 0 })),
+      env.DB.prepare(`SELECT count(*) AS n FROM "${srcTable}"`).first().catch(() => ({ n: 0 })),
+    ]);
+    if (Number(existingCount?.n) > 0 || !Number(srcCount?.n)) continue;
     const srcCols = await getCols(srcTable);
     const specs = CANONICAL_COPY_SPECS[targetTable];
     const textAliasMap = new Map((LEGACY_TEXT_COLUMNS[targetTable] || []).map(([k, list]) => [k, list]));
@@ -953,33 +954,35 @@ async function migrateLegacyMaintenanceData(env, allTables, addedColsByTable = n
   }
 
   // Normalize non-ISO date strings (YYYY/MM/DD, DD/MM/YYYY, DD-MM-YYYY) -> YYYY-MM-DD
-  for (const [tbl, col] of [
+  await Promise.all([
     ['maintenance_interventions', 'work_date'],
     ['maintenance_charges', 'due_date'],
     ['maintenance_payments', 'paid_at'],
     ['maintenance_contracts', 'start_date'],
-  ]) {
-    await env.DB.prepare(
+  ].flatMap(([tbl, col]) => [
+    env.DB.prepare(
       `UPDATE "${tbl}" SET "${col}" = replace(substr(TRIM("${col}"), 1, 10), '/', '-') WHERE TRIM(COALESCE("${col}", '')) GLOB '[0-9][0-9][0-9][0-9]/[0-9][0-9]/[0-9][0-9]*'`
-    ).run();
-    await env.DB.prepare(
+    ).run(),
+    env.DB.prepare(
       `UPDATE "${tbl}" SET "${col}" = substr(TRIM("${col}"), 7, 4) || '-' || substr(TRIM("${col}"), 4, 2) || '-' || substr(TRIM("${col}"), 1, 2) WHERE TRIM(COALESCE("${col}", '')) GLOB '[0-9][0-9][-./][0-9][0-9][-./][0-9][0-9][0-9][0-9]*'`
-    ).run();
-  }
+    ).run(),
+  ]));
 
   // Fallback date/period derivations when canonical date/period columns are still empty
-  await env.DB.prepare(
-    `UPDATE maintenance_interventions SET work_date = substr(created_at, 1, 10) WHERE TRIM(COALESCE(work_date, '')) = '' AND length(COALESCE(created_at, '')) >= 10 AND substr(created_at, 1, 4) GLOB '[0-9][0-9][0-9][0-9]'`
-  ).run();
-  await env.DB.prepare(
-    `UPDATE maintenance_charges SET period = substr(due_date, 1, 7) WHERE TRIM(COALESCE(period, '')) = '' AND length(COALESCE(due_date, '')) >= 7 AND substr(due_date, 1, 4) GLOB '[0-9][0-9][0-9][0-9]'`
-  ).run();
-  await env.DB.prepare(
-    `UPDATE maintenance_payments SET paid_at = substr(created_at, 1, 10) WHERE TRIM(COALESCE(paid_at, '')) = '' AND length(COALESCE(created_at, '')) >= 10 AND substr(created_at, 1, 4) GLOB '[0-9][0-9][0-9][0-9]'`
-  ).run();
-  await env.DB.prepare(
-    `UPDATE maintenance_charges SET status = CASE WHEN paid_amount >= amount AND amount > 0 THEN 'Pagado' WHEN paid_amount > 0 THEN 'Parcial' ELSE status END WHERE status IN ('', 'Pendiente') AND paid_amount > 0`
-  ).run();
+  await Promise.all([
+    env.DB.prepare(
+      `UPDATE maintenance_interventions SET work_date = substr(created_at, 1, 10) WHERE TRIM(COALESCE(work_date, '')) = '' AND length(COALESCE(created_at, '')) >= 10 AND substr(created_at, 1, 4) GLOB '[0-9][0-9][0-9][0-9]'`
+    ).run(),
+    env.DB.prepare(
+      `UPDATE maintenance_charges SET period = substr(due_date, 1, 7) WHERE TRIM(COALESCE(period, '')) = '' AND length(COALESCE(due_date, '')) >= 7 AND substr(due_date, 1, 4) GLOB '[0-9][0-9][0-9][0-9]'`
+    ).run(),
+    env.DB.prepare(
+      `UPDATE maintenance_payments SET paid_at = substr(created_at, 1, 10) WHERE TRIM(COALESCE(paid_at, '')) = '' AND length(COALESCE(created_at, '')) >= 10 AND substr(created_at, 1, 4) GLOB '[0-9][0-9][0-9][0-9]'`
+    ).run(),
+    env.DB.prepare(
+      `UPDATE maintenance_charges SET status = CASE WHEN paid_amount >= amount AND amount > 0 THEN 'Pagado' WHEN paid_amount > 0 THEN 'Parcial' ELSE status END WHERE status IN ('', 'Pendiente') AND paid_amount > 0`
+    ).run(),
+  ]);
 
   // Ensure maintenance_metrics has unique index if legacy table lacked UNIQUE(contract_id, period)
   try {
@@ -1100,12 +1103,20 @@ async function ensureWorkshopTables(env) {
   }
   const existing = new Set(allTables);
   const addedColsByTable = new Map();
-  for (const [tableName, ddl] of WORKSHOP_TABLES) {
-    if (!existing.has(tableName)) {
-      await env.DB.prepare(ddl).run();
-    } else if (WORKSHOP_COLUMNS[tableName]) {
+  const missingTables = WORKSHOP_TABLES.filter(([tableName]) => !existing.has(tableName));
+  if (missingTables.length) {
+    await Promise.all(missingTables.map(([, ddl]) => env.DB.prepare(ddl).run()));
+  }
+  const existingCheckTables = WORKSHOP_TABLES
+    .map(([tableName]) => tableName)
+    .filter(tableName => existing.has(tableName) && WORKSHOP_COLUMNS[tableName]);
+  if (existingCheckTables.length) {
+    const colLists = await Promise.all(existingCheckTables.map(t => tableColumns(env, t).catch(() => null)));
+    await Promise.all(existingCheckTables.map(async (tableName, idx) => {
+      const info = colLists[idx];
+      if (!info) return;
       try {
-        const cols = new Set((await tableColumns(env, tableName)).map(col => col.name));
+        const cols = new Set(info.map(col => col.name));
         const added = new Set();
         for (const [colName, colDef] of WORKSHOP_COLUMNS[tableName]) {
           if (!cols.has(colName)) {
@@ -1117,7 +1128,7 @@ async function ensureWorkshopTables(env) {
       } catch (err) {
         console.error(`Column check failed for ${tableName}:`, err);
       }
-    }
+    }));
   }
   try {
     await migrateLegacyMaintenanceData(env, allTables, addedColsByTable);
@@ -1928,7 +1939,10 @@ async function sessionToken(user,secret) {
   const key=await crypto.subtle.importKey('raw',encoder.encode(secret),{name:'HMAC',hash:'SHA-256'},false,['sign']);
   return `${payload}.${b64url(await crypto.subtle.sign('HMAC',key,encoder.encode(payload)))}`;
 }
-async function getSessionUser(request,env) {
+function getCapabilities(env) {
+  return { income: true, backups: true, downloads: Boolean(env.DOWNLOADS), paymentRefresh: true, projectPayments: true };
+}
+async function verifySessionTokenData(request, env) {
   const secret=env.APP_SESSION_SECRET||''; if(secret.length<32)return null;
   const token=(request.headers.get('cookie')||'').split(';').map(x=>x.trim()).find(x=>x.startsWith('tp_session='))?.slice('tp_session='.length);
   if(!token)return null;
@@ -1938,18 +1952,32 @@ async function getSessionUser(request,env) {
     if(!await crypto.subtle.verify('HMAC',key,fromB64url(signature),encoder.encode(payload)))return null;
     const data=JSON.parse(new TextDecoder().decode(fromB64url(payload)));
     if(data.id!==1||!Number.isSafeInteger(data.version)||!Number.isFinite(data.exp)||data.exp<Date.now())return null;
-    const user=await env.DB.prepare('SELECT id, username, avatar_data_url, session_version, must_change_password FROM app_users WHERE id=?').bind(data.id).first();
-    return user&&user.session_version===data.version?user:null;
+    return data;
   } catch { return null; }
+}
+async function getSessionUser(request,env) {
+  const data=await verifySessionTokenData(request,env);
+  if(!data)return null;
+  const user=await env.DB.prepare('SELECT id, username, avatar_data_url, session_version, must_change_password FROM app_users WHERE id=?').bind(data.id).first();
+  return user&&user.session_version===data.version?user:null;
 }
 function sessionCookie(token,request) {
   const secure=new URL(request.url).protocol==='https:'?'; Secure':'';
   return `tp_session=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000${secure}`;
 }
 async function authStatus(request,env) {
-  const user=await env.DB.prepare('SELECT id, username, avatar_data_url, session_version, must_change_password FROM app_users WHERE id=1').first();
-  const authenticated=user?await getSessionUser(request,env):null;
-  return json({setupRequired:!user,setupAvailable:Boolean(env.APP_SETUP_KEY&&(env.APP_SESSION_SECRET||'').length>=32),authenticated:Boolean(authenticated),user:authenticated?{username:authenticated.username,avatar_data_url:authenticated.avatar_data_url,must_change_password:Boolean(authenticated.must_change_password)}:undefined});
+  const [user, tokenData] = await Promise.all([
+    env.DB.prepare('SELECT id, username, avatar_data_url, session_version, must_change_password FROM app_users WHERE id=1').first(),
+    verifySessionTokenData(request, env),
+  ]);
+  const authenticated = user && tokenData && user.session_version === tokenData.version ? user : null;
+  return json({
+    setupRequired: !user,
+    setupAvailable: Boolean(env.APP_SETUP_KEY && (env.APP_SESSION_SECRET || '').length >= 32),
+    authenticated: Boolean(authenticated),
+    user: authenticated ? { username: authenticated.username, avatar_data_url: authenticated.avatar_data_url, must_change_password: Boolean(authenticated.must_change_password) } : undefined,
+    capabilities: getCapabilities(env),
+  });
 }
 async function authSetup(request,env) {
   if(!env.APP_SETUP_KEY||(env.APP_SESSION_SECRET||'').length<32)return error('Configura los secretos APP_SETUP_KEY y APP_SESSION_SECRET en Cloudflare antes de crear la cuenta.',503);
@@ -2107,7 +2135,7 @@ const appWorker = {
     const url = new URL(request.url);
     try {
       if (url.pathname === '/api/health' && request.method === 'GET') return json({ ok: true });
-      if (url.pathname === '/api/capabilities' && request.method === 'GET') return json({income:true,backups:true,downloads:Boolean(env.DOWNLOADS),paymentRefresh:true,projectPayments:true});
+      if (url.pathname === '/api/capabilities' && request.method === 'GET') return json(getCapabilities(env));
       if (url.pathname === '/api/payments/webhook' && request.method === 'POST') return await handleWebhook(request, env);
       if (url.pathname === '/api/auth/status' && request.method === 'GET') return await authStatus(request,env);
       if (url.pathname === '/api/auth/setup' && request.method === 'POST') return await authSetup(request,env);
