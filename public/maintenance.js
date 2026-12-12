@@ -268,7 +268,7 @@ function openMetricsConfigModal(contract, period, metric) {
       <label class="form-field">Fecha última medición<input name="last_measured_at" type="date" value="${esc(metric?.last_measured_at || localTodayKey())}"></label>
       <label class="form-field">Días recopilados<input name="days_collected" type="number" min="0" max="31" value="${esc(metric?.days_collected ?? 0)}"></label>
       <label class="form-field">Días esperados del período<input name="days_expected" type="number" min="0" max="31" value="${esc(metric?.days_expected ?? 0)}"></label>
-      <label class="form-field full">Cloudflare Account ID (para consulta en vivo)<input name="cf_account_id" value="${esc(contract.cf_account_id || '')}" placeholder="Account ID de Cloudflare"></label>
+      <label class="form-field full">Cloudflare Account ID (para consulta en vivo)<input name="cf_account_id" value="${esc(contract.cf_account_id || '')}" placeholder="${contract.cf_account_configured && !contract.cf_account_id ? '•••••••• (configurado en servidor; deja vacío para mantener)' : 'Account ID de Cloudflare'}"></label>
       <label class="form-field">Nombre del Worker (opcional)<input name="cf_worker_name" value="${esc(contract.cf_worker_name || '')}" placeholder="ej. corssen"></label>
       <label class="form-field">ID base D1 (opcional)<input name="cf_d1_id" value="${esc(contract.cf_d1_id || '')}" placeholder="UUID de D1"></label>
       <label class="form-field full">Token API Cloudflare (solo lectura Analytics, se guarda en servidor)<input name="cf_api_token" type="password" placeholder="${contract.cf_configured ? '•••••••• (ya configurado; deja vacío para mantener)' : 'Pega token con permiso Account Analytics Read'}"></label>
@@ -419,6 +419,8 @@ async function renderMaintenance() {
     }
 
     const c = data.activeContract;
+    const contractLabel = item => item.company_name || item.linked_client_name || item.cf_label || `Contrato #${item.id}`;
+    const activeName = contractLabel(c);
     maintContractId = c.id;
     maintPeriod = data.period;
     const s = data.summary;
@@ -428,7 +430,7 @@ async function renderMaintenance() {
     const catSummary = Object.entries(data.categories).map(([k, v]) => `${esc(k)}: ${v}`).join(' · ') || 'Sin intervenciones este mes';
     const waText = buildMaintenanceMessage(data);
     const waHref = whatsappLink(c.contact_phone, waText) || `https://wa.me/?text=${encodeURIComponent(waText)}`;
-    const mailHref = `mailto:${encodeURIComponent(c.contact_email || '')}?subject=${encodeURIComponent(`Resumen mantenimiento mensual · ${c.company_name} · ${periodLabel}`)}&body=${encodeURIComponent(waText)}`;
+    const mailHref = `mailto:${encodeURIComponent(c.contact_email || '')}?subject=${encodeURIComponent(`Resumen mantenimiento mensual · ${activeName} · ${periodLabel}`)}&body=${encodeURIComponent(waText)}`;
     const isCurrentMonth = data.period === currentMonthKey();
 
     $('#pageContent').innerHTML = `
@@ -446,7 +448,7 @@ async function renderMaintenance() {
           <label class="form-field">
             <span>Cliente</span>
             <select id="maintContractSelect">
-              ${data.contracts.map(item => `<option value="${item.id}" ${item.id === c.id ? 'selected' : ''}>${esc(item.company_name)}</option>`).join('')}
+              ${data.contracts.map(item => `<option value="${item.id}" ${item.id === c.id ? 'selected' : ''}>${esc(contractLabel(item))}</option>`).join('')}
             </select>
           </label>
           <label class="form-field">
@@ -462,7 +464,7 @@ async function renderMaintenance() {
           <button class="button secondary" id="maintEditContractBtn" type="button">✎ Editar contrato</button>
         </div>
         <div class="maint-contract-summary">
-          <h2>${esc(c.company_name)}${c.contact_name ? ` · ${esc(c.contact_name)}` : ''}</h2>
+          <h2>${esc(activeName)}${c.contact_name ? ` · ${esc(c.contact_name)}` : ''}</h2>
           <p class="maint-plan-line">${esc(c.plan_name)} · <strong>${money(c.monthly_fee)} CLP/mes</strong>${c.start_date ? ` · Desde ${date(c.start_date)}` : ''}</p>
           <p class="maint-note">${esc(c.notes || 'Mensualidad fija. Las horas y el consumo se informan como detalle del servicio.')}</p>
         </div>
@@ -522,14 +524,14 @@ async function renderMaintenance() {
       </section>
 
       <section class="panel maint-card">
-        <h2>${esc(c.cf_label || `Estado del sistema · ${c.company_name}`)}</h2>
+        <h2>${esc(c.cf_label || `Estado del sistema · ${activeName}`)}</h2>
         <div class="maint-cf-actions">
           <button class="button primary maint-wide-btn" id="maintCheckCfBtn" type="button">Consultar ahora</button>
           <button class="button secondary" id="maintConfigCfBtn" type="button">Registrar medición / Configurar</button>
         </div>
         <div class="maint-cf-status">
-          <span class="status-dot ${(c.cf_configured && c.cf_account_id) || m ? 'ok' : ''}"></span>
-          <strong>${c.cf_configured && c.cf_account_id ? `Conectado${c.cf_worker_name ? ` · Worker ${esc(c.cf_worker_name)}` : ''}` : c.cf_configured ? 'Falta Account ID' : c.cf_account_id ? 'Falta Token API' : m ? 'Medición registrada' : 'Sin medición'}</strong>
+          <span class="status-dot ${(c.cf_configured && (c.cf_account_id || c.cf_account_configured)) || m ? 'ok' : ''}"></span>
+          <strong>${c.cf_configured && (c.cf_account_id || c.cf_account_configured) ? `Conectado${c.cf_worker_name ? ` · Worker ${esc(c.cf_worker_name)}` : ''}${c.cf_from_env ? ' · Servidor' : ''}` : c.cf_configured ? 'Falta Account ID' : (c.cf_account_id || c.cf_account_configured) ? 'Falta Token API' : m ? 'Medición registrada' : 'Sin medición'}</strong>
         </div>
         <p class="maint-note">· ${esc(c.cf_description || 'Solicitudes, errores y base de datos del sistema del cliente')}</p>
         <div class="table-wrap">
