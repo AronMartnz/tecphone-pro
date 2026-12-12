@@ -758,16 +758,16 @@ app.put('/api/maintenance/metrics', (req, res) => {
   }
   const last_measured_at = String(b.last_measured_at || new Date().toISOString().slice(0, 10)).trim();
   if (!validIsoDate(last_measured_at)) return res.status(400).json({ error: 'La fecha de medición no es válida.' });
-  db.prepare(`INSERT INTO maintenance_metrics (contract_id,period,source,requests,worker_errors,d1_rows_read,d1_rows_written,d1_read_queries,d1_write_queries,d1_storage_mb,days_collected,days_expected,last_measured_at,note)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-    ON CONFLICT(contract_id, period) DO UPDATE SET
-      source=excluded.source, requests=excluded.requests, worker_errors=excluded.worker_errors,
-      d1_rows_read=excluded.d1_rows_read, d1_rows_written=excluded.d1_rows_written,
-      d1_read_queries=excluded.d1_read_queries, d1_write_queries=excluded.d1_write_queries,
-      d1_storage_mb=excluded.d1_storage_mb, days_collected=excluded.days_collected,
-      days_expected=excluded.days_expected, last_measured_at=excluded.last_measured_at, note=excluded.note`)
-    .run(contract_id, period, 'manual', requests, worker_errors, d1_rows_read, d1_rows_written, d1_read_queries, d1_write_queries, d1_storage_mb, days_collected, days_expected, last_measured_at, String(b.note || '').slice(0, 500));
-  res.json(db.prepare('SELECT * FROM maintenance_metrics WHERE contract_id=? AND period=?').get(contract_id, period));
+  const existingMetric = db.prepare('SELECT id FROM maintenance_metrics WHERE contract_id=? AND period=? ORDER BY id DESC LIMIT 1').get(contract_id, period);
+  if (existingMetric) {
+    db.prepare(`UPDATE maintenance_metrics SET source='manual', requests=?, worker_errors=?, d1_rows_read=?, d1_rows_written=?, d1_read_queries=?, d1_write_queries=?, d1_storage_mb=?, days_collected=?, days_expected=?, last_measured_at=?, note=? WHERE id=?`)
+      .run(requests, worker_errors, d1_rows_read, d1_rows_written, d1_read_queries, d1_write_queries, d1_storage_mb, days_collected, days_expected, last_measured_at, String(b.note || '').slice(0, 500), existingMetric.id);
+  } else {
+    db.prepare(`INSERT INTO maintenance_metrics (contract_id,period,source,requests,worker_errors,d1_rows_read,d1_rows_written,d1_read_queries,d1_write_queries,d1_storage_mb,days_collected,days_expected,last_measured_at,note)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+      .run(contract_id, period, 'manual', requests, worker_errors, d1_rows_read, d1_rows_written, d1_read_queries, d1_write_queries, d1_storage_mb, days_collected, days_expected, last_measured_at, String(b.note || '').slice(0, 500));
+  }
+  res.json(db.prepare('SELECT * FROM maintenance_metrics WHERE contract_id=? AND period=? ORDER BY id DESC LIMIT 1').get(contract_id, period));
 });
 
 app.post('/api/maintenance/contracts/:id/metrics/check', async (req, res) => {
@@ -775,8 +775,8 @@ app.post('/api/maintenance/contracts/:id/metrics/check', async (req, res) => {
   const contract = Number.isSafeInteger(id) && db.prepare('SELECT * FROM maintenance_contracts WHERE id=?').get(id);
   if (!contract) return res.status(404).json({ error: 'Contrato no encontrado.' });
   const period = validPeriod(req.body?.period) ? req.body.period : chileMonthKey();
-  const cfAccountId = String(contract.cf_account_id || process.env.CF_ACCOUNT_ID || process.env.CLOUDFLARE_ACCOUNT_ID || '').trim();
-  const cfApiToken = String(contract.cf_api_token || process.env.CF_API_TOKEN || process.env.CLOUDFLARE_API_TOKEN || '').trim();
+  const cfAccountId = String(contract.cf_account_id || process.env.CF_ACCOUNT_ID || process.env.CLOUDFLARE_ACCOUNT_ID || '').replace(/[\r\n"']+/g, '').trim();
+  const cfApiToken = String(contract.cf_api_token || process.env.CF_API_TOKEN || process.env.CLOUDFLARE_API_TOKEN || '').replace(/[\r\n]+/g, '').replace(/^Bearer\s+/i, '').trim();
   if (!cfApiToken || !cfAccountId) {
     const existing = db.prepare('SELECT * FROM maintenance_metrics WHERE contract_id=? AND period=?').get(id, period);
     if (existing) {
@@ -785,7 +785,7 @@ app.post('/api/maintenance/contracts/:id/metrics/check', async (req, res) => {
     return res.status(400).json({ error: 'Configura el Account ID y el Token de Cloudflare en el contrato o registra una medición manual.' });
   }
   const cfWorkerName = normalizeCfWorkerName(contract.cf_worker_name || process.env.CF_WORKER_NAME || process.env.CLOUDFLARE_WORKER_NAME);
-  const cfD1Id = String(contract.cf_d1_id || process.env.CF_D1_ID || process.env.CLOUDFLARE_D1_ID || '').trim();
+  const cfD1Id = String(contract.cf_d1_id || process.env.CF_D1_ID || process.env.CLOUDFLARE_D1_ID || '').replace(/[\r\n"']+/g, '').trim();
   const startDate = `${period}-01`;
   const today = chileTodayKey();
   const endDate = period === chileMonthKey() ? today : endOfMonthDate(period);
@@ -826,56 +826,58 @@ app.post('/api/maintenance/contracts/:id/metrics/check', async (req, res) => {
         } }
       }`;
 
+  let workerOutcome, d1Outcome, storageOutcome;
   try {
-    const [workerOutcome, d1Outcome, storageOutcome] = await Promise.all([
+    [workerOutcome, d1Outcome, storageOutcome] = await Promise.all([
       queryCloudflareGraphql(cfApiToken, workerQuery, { accountTag: cfAccountId, start: startIso, end: endIso, ...(cfWorkerName ? { scriptName: cfWorkerName } : {}) }),
       queryCloudflareGraphql(cfApiToken, d1Query, { accountTag: cfAccountId, dateStart: startDate, dateEnd: endDate, ...(cfD1Id ? { databaseId: cfD1Id } : {}) }),
       queryCloudflareGraphql(cfApiToken, storageQuery, { accountTag: cfAccountId, dateStart: startDate, dateEnd: endDate, ...(cfD1Id ? { databaseId: cfD1Id } : {}) }).catch(() => ({ ok: false })),
     ]);
-
-    if (!workerOutcome.ok && !d1Outcome.ok) {
-      const rawErr = [workerOutcome.error, d1Outcome.error].filter((v, i, a) => v && a.indexOf(v) === i).join(' · ');
-      const retentionHint = period !== chileMonthKey() && /time|date|range|retention|limit|days|window/i.test(rawErr)
-        ? ` (Cloudflare Analytics solo conserva ~31 días hacia atrás; prueba consultar en ${chileMonthKey()}).`
-        : '';
-      return res.status(502).json({ error: (rawErr || 'Cloudflare rechazó la consulta. Verifica Account ID y permisos del token.') + retentionHint });
-    }
-
-    const workerGroups = workerOutcome.ok ? (workerOutcome.account.workersInvocationsAdaptive || []) : [];
-    const d1Groups = d1Outcome.ok ? (d1Outcome.account.d1AnalyticsAdaptiveGroups || []) : [];
-    const storageGroups = storageOutcome.ok ? (storageOutcome.account.d1StorageAdaptiveGroups || []) : [];
-    const requests = workerGroups.reduce((s, g) => s + (g.sum?.requests || 0), 0);
-    const worker_errors = workerGroups.reduce((s, g) => s + (g.sum?.errors || 0), 0);
-    const d1_read_queries = d1Groups.reduce((s, g) => s + (g.sum?.readQueries || 0), 0);
-    const d1_write_queries = d1Groups.reduce((s, g) => s + (g.sum?.writeQueries || 0), 0);
-    const d1_rows_read = d1Groups.reduce((s, g) => s + (g.sum?.rowsRead || 0), 0);
-    const d1_rows_written = d1Groups.reduce((s, g) => s + (g.sum?.rowsWritten || 0), 0);
-    const maxBytes = storageGroups.reduce((m, g) => Math.max(m, Number(g.max?.databaseSizeBytes) || 0), 0);
-    const d1_storage_mb = maxBytes > 0 ? Math.round((maxBytes / (1024 * 1024)) * 100) / 100 : 0;
-    const daysElapsed = Math.max(1, Number(endDate.slice(8, 10)));
-    const note = (!workerOutcome.ok || !d1Outcome.ok)
-      ? `Sincronización parcial desde Cloudflare (${!d1Outcome.ok ? 'D1 sin acceso o fuera de ventana de 31 días' : 'Worker sin acceso'}).`
-      : 'Medición sincronizada desde Cloudflare.';
-
-    db.prepare(`INSERT INTO maintenance_metrics (contract_id,period,source,requests,worker_errors,d1_rows_read,d1_rows_written,d1_read_queries,d1_write_queries,d1_storage_mb,days_collected,days_expected,last_measured_at,note)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-      ON CONFLICT(contract_id, period) DO UPDATE SET
-        source='cloudflare', requests=excluded.requests, worker_errors=excluded.worker_errors,
-        d1_rows_read=excluded.d1_rows_read, d1_rows_written=excluded.d1_rows_written,
-        d1_read_queries=excluded.d1_read_queries, d1_write_queries=excluded.d1_write_queries,
-        d1_storage_mb=CASE WHEN excluded.d1_storage_mb > 0 THEN excluded.d1_storage_mb ELSE maintenance_metrics.d1_storage_mb END,
-        days_collected=excluded.days_collected, days_expected=excluded.days_expected,
-        last_measured_at=excluded.last_measured_at, note=excluded.note`)
-      .run(id, period, 'cloudflare', requests, worker_errors, d1_rows_read, d1_rows_written, d1_read_queries, d1_write_queries, d1_storage_mb, daysElapsed, daysElapsed, today, note);
-    const metric = db.prepare('SELECT * FROM maintenance_metrics WHERE contract_id=? AND period=?').get(id, period);
-    const message = (!workerOutcome.ok || !d1Outcome.ok)
-      ? `Métricas actualizadas parcialmente (${!d1Outcome.ok ? `D1: ${d1Outcome.error}` : `Worker: ${workerOutcome.error}`}).`
-      : 'Métricas actualizadas desde Cloudflare.';
-    res.json({ source: 'cloudflare', metric, message });
   } catch (err) {
-    console.error('Cloudflare check failed:', err);
-    res.status(502).json({ error: 'No se pudo conectar con Cloudflare.' });
+    console.error('Cloudflare check failed:', err?.message || err);
+    const safeDetail = String(err?.message || '').replaceAll(cfApiToken, '[redacted]').slice(0, 140);
+    return res.status(502).json({ error: `No se pudo conectar con Cloudflare${safeDetail ? ` (${safeDetail})` : '.'}` });
   }
+
+  if (!workerOutcome.ok && !d1Outcome.ok) {
+    const rawErr = [workerOutcome.error, d1Outcome.error].filter((v, i, a) => v && a.indexOf(v) === i).join(' · ');
+    const retentionHint = period !== chileMonthKey() && /time|date|range|retention|limit|days|window/i.test(rawErr)
+      ? ` (Cloudflare Analytics solo conserva ~31 días hacia atrás; prueba consultar en ${chileMonthKey()}).`
+      : '';
+    return res.status(502).json({ error: (rawErr || 'Cloudflare rechazó la consulta. Verifica Account ID y permisos del token.') + retentionHint });
+  }
+
+  const workerGroups = workerOutcome.ok ? (workerOutcome.account.workersInvocationsAdaptive || []) : [];
+  const d1Groups = d1Outcome.ok ? (d1Outcome.account.d1AnalyticsAdaptiveGroups || []) : [];
+  const storageGroups = storageOutcome.ok ? (storageOutcome.account.d1StorageAdaptiveGroups || []) : [];
+  const requests = workerGroups.reduce((s, g) => s + (g.sum?.requests || 0), 0);
+  const worker_errors = workerGroups.reduce((s, g) => s + (g.sum?.errors || 0), 0);
+  const d1_read_queries = d1Groups.reduce((s, g) => s + (g.sum?.readQueries || 0), 0);
+  const d1_write_queries = d1Groups.reduce((s, g) => s + (g.sum?.writeQueries || 0), 0);
+  const d1_rows_read = d1Groups.reduce((s, g) => s + (g.sum?.rowsRead || 0), 0);
+  const d1_rows_written = d1Groups.reduce((s, g) => s + (g.sum?.rowsWritten || 0), 0);
+  const maxBytes = storageGroups.reduce((m, g) => Math.max(m, Number(g.max?.databaseSizeBytes) || 0), 0);
+  const d1_storage_mb = maxBytes > 0 ? Math.round((maxBytes / (1024 * 1024)) * 100) / 100 : 0;
+  const daysElapsed = Math.max(1, Number(endDate.slice(8, 10)));
+  const note = (!workerOutcome.ok || !d1Outcome.ok)
+    ? `Sincronización parcial desde Cloudflare (${!d1Outcome.ok ? 'D1 sin acceso o fuera de ventana de 31 días' : 'Worker sin acceso'}).`
+    : 'Medición sincronizada desde Cloudflare.';
+
+  const existing = db.prepare('SELECT id, d1_storage_mb FROM maintenance_metrics WHERE contract_id=? AND period=? ORDER BY id DESC LIMIT 1').get(id, period);
+  const finalStorage = d1_storage_mb > 0 ? d1_storage_mb : Number(existing?.d1_storage_mb || 0);
+  if (existing) {
+    db.prepare(`UPDATE maintenance_metrics SET source='cloudflare', requests=?, worker_errors=?, d1_rows_read=?, d1_rows_written=?, d1_read_queries=?, d1_write_queries=?, d1_storage_mb=?, days_collected=?, days_expected=?, last_measured_at=?, note=? WHERE id=?`)
+      .run(requests, worker_errors, d1_rows_read, d1_rows_written, d1_read_queries, d1_write_queries, finalStorage, daysElapsed, daysElapsed, today, note, existing.id);
+  } else {
+    db.prepare(`INSERT INTO maintenance_metrics (contract_id,period,source,requests,worker_errors,d1_rows_read,d1_rows_written,d1_read_queries,d1_write_queries,d1_storage_mb,days_collected,days_expected,last_measured_at,note)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+      .run(id, period, 'cloudflare', requests, worker_errors, d1_rows_read, d1_rows_written, d1_read_queries, d1_write_queries, finalStorage, daysElapsed, daysElapsed, today, note);
+  }
+  const metric = db.prepare('SELECT * FROM maintenance_metrics WHERE contract_id=? AND period=? ORDER BY id DESC LIMIT 1').get(id, period);
+  const message = (!workerOutcome.ok || !d1Outcome.ok)
+    ? `Métricas actualizadas parcialmente (${!d1Outcome.ok ? `D1: ${d1Outcome.error}` : `Worker: ${workerOutcome.error}`}).`
+    : 'Métricas actualizadas desde Cloudflare.';
+  res.json({ source: 'cloudflare', metric, message });
 });
 
 app.get('/api/maintenance/contracts/:id/export', (req, res) => {
