@@ -595,9 +595,9 @@ const LEGACY_TEXT_COLUMNS = {
     ['cf_api_token', ['cloudflare_api_token', 'cloudflare_token', 'cf_token', 'api_token', 'token', 'analytics_token', 'cf_key', 'cloudflare_key']],
   ],
   maintenance_interventions: [
-    ['work_date', ['intervention_date', 'service_date', 'date', 'fecha', 'occurred_at', 'done_at', 'performed_at', 'event_date', 'created_date', 'fecha_trabajo', 'fecha_intervencion', 'performed_on', 'worked_at', 'activity_date', 'log_date']],
-    ['category', ['type', 'kind', 'categoria', 'tipo']],
-    ['description', ['title', 'summary', 'detail', 'details', 'work', 'descripcion', 'detalle', 'tarea', 'actividad', 'trabajo', 'resumen', 'asunto', 'concepto']],
+    ['work_date', ['intervention_date', 'service_date', 'date', 'fecha', 'occurred_at', 'done_at', 'performed_at', 'event_date', 'created_date', 'fecha_trabajo', 'fecha_intervencion', 'performed_on', 'worked_at', 'activity_date', 'log_date', 'fecha_servicio', 'fecha_atencion', 'fecha_registro', 'dia', 'day', 'executed_at', 'completed_at']],
+    ['category', ['type', 'kind', 'categoria', 'tipo', 'clase', 'service_type', 'work_type']],
+    ['description', ['title', 'summary', 'detail', 'details', 'work', 'descripcion', 'detalle', 'tarea', 'actividad', 'trabajo', 'resumen', 'asunto', 'concepto', 'detalle_trabajo', 'descripcion_trabajo', 'trabajo_realizado', 'titulo', 'nombre', 'motivo', 'servicio']],
     ['notes', ['internal_notes', 'comment', 'comments', 'observaciones']],
   ],
   maintenance_charges: [
@@ -624,8 +624,8 @@ const LEGACY_INT_COLUMNS = {
   ],
   maintenance_interventions: [
     ['contract_id', ['maintenance_contract_id', 'maintenance_id', 'service_id', 'contrato_id']],
-    ['duration_minutes', ['minutes', 'duration', 'minutos', 'duracion', 'time_minutes', 'mins', 'duration_min', 'duration_mins', 'tiempo', 'tiempo_minutos', 'duracion_minutos']],
-    ['backups_count', ['backups', 'respaldos', 'backup_count', 'backups_done', 'respaldos_realizados', 'cant_respaldos']],
+    ['duration_minutes', ['minutes', 'duration', 'minutos', 'duracion', 'time_minutes', 'mins', 'duration_min', 'duration_mins', 'tiempo', 'tiempo_minutos', 'duracion_minutos', 'minutos_trabajados', 'duracion_min', 'tiempo_min', 'elapsed_minutes']],
+    ['backups_count', ['backups', 'respaldos', 'backup_count', 'backups_done', 'respaldos_realizados', 'cant_respaldos', 'backups_cnt', 'respaldos_cnt', 'total_backups', 'total_respaldos']],
   ],
   maintenance_charges: [
     ['contract_id', ['maintenance_contract_id', 'maintenance_id', 'service_id', 'contrato_id']],
@@ -651,7 +651,16 @@ const LEGACY_INT_COLUMNS = {
 };
 const LEGACY_TABLE_ALIASES = {
   maintenance_contracts: ['contracts', 'maintenance_clients', 'service_contracts', 'contratos_mantenimiento'],
-  maintenance_interventions: ['maintenance_logs', 'maintenance_records', 'maintenance_activities', 'maintenance_tasks', 'maintenance_jobs', 'maintenance_work', 'interventions', 'intervenciones'],
+  maintenance_interventions: [
+    'maintenance_logs', 'maintenance_records', 'maintenance_activities', 'maintenance_tasks',
+    'maintenance_jobs', 'maintenance_work', 'maintenance_entries', 'maintenance_events',
+    'maintenance_history', 'maintenance_items', 'maintenance_visits', 'maintenance_tickets',
+    'maintenance_reports', 'maintenance_sessions', 'maintenance_hours', 'maintenance_support',
+    'maintenance_details', 'service_logs', 'service_interventions', 'contract_interventions',
+    'contract_logs', 'corssen_interventions', 'support_logs', 'work_logs', 'worklogs',
+    'bitacora', 'mantenciones', 'mantencion_intervenciones', 'registro_intervenciones',
+    'interventions', 'intervenciones',
+  ],
   maintenance_charges: ['maintenance_bills', 'maintenance_invoices', 'maintenance_billing', 'maintenance_cobros', 'charges', 'cobros'],
   maintenance_payments: ['maintenance_receipts', 'maintenance_pagos', 'payments_maintenance'],
   maintenance_metrics: ['cloudflare_metrics', 'cf_metrics', 'system_metrics', 'maintenance_cf_metrics', 'worker_metrics'],
@@ -740,10 +749,19 @@ async function migrateLegacyMaintenanceData(env, allTables, addedColsByTable = n
 
   // 0. Copy rows from alternate legacy tables when a canonical table is still empty
   const tableLowerMap = new Map(allTables.filter(t => SAFE_IDENT_RE.test(t)).map(t => [t.toLowerCase(), t]));
+  const canonicalSet = new Set(Object.keys(LEGACY_TABLE_ALIASES));
   for (const [targetTable, aliases] of Object.entries(LEGACY_TABLE_ALIASES)) {
     const existingCount = await env.DB.prepare(`SELECT count(*) AS n FROM "${targetTable}"`).first().catch(() => ({ n: 0 }));
     if (Number(existingCount?.n) > 0) continue;
-    const srcTable = aliases.map(a => tableLowerMap.get(a.toLowerCase())).find(Boolean);
+    let srcTable = aliases.map(a => tableLowerMap.get(a.toLowerCase())).find(Boolean);
+    if (!srcTable && targetTable === 'maintenance_interventions') {
+      const dynamicMatch = allTables.find(t =>
+        SAFE_IDENT_RE.test(t) &&
+        !canonicalSet.has(t.toLowerCase()) &&
+        /(interven|bitacora|support_log|work_log|mantencion)/i.test(t)
+      );
+      if (dynamicMatch) srcTable = dynamicMatch;
+    }
     if (!srcTable) continue;
     const srcCount = await env.DB.prepare(`SELECT count(*) AS n FROM "${srcTable}"`).first().catch(() => ({ n: 0 }));
     if (!Number(srcCount?.n)) continue;
@@ -825,7 +843,7 @@ async function migrateLegacyMaintenanceData(env, allTables, addedColsByTable = n
         const expr = candidates.map(c => `NULLIF(CAST(ROUND(CAST("${c}" AS REAL)) AS INTEGER), 0)`).join(', ');
         selectExprs.push(`COALESCE(${expr}, ${spec.fallback})`);
       } else if (col === 'duration_minutes') {
-        const hourCol = ['hours', 'duration_hours', 'horas'].find(c => srcCols.has(c));
+        const hourCol = ['hours', 'duration_hours', 'horas', 'horas_trabajadas', 'worked_hours', 'horas_trabajo'].find(c => srcCols.has(c));
         selectExprs.push(hourCol ? `CAST(ROUND(COALESCE(CAST("${hourCol}" AS REAL), 0) * 60) AS INTEGER)` : String(spec.fallback));
       } else {
         selectExprs.push(String(spec.fallback));
@@ -884,7 +902,7 @@ async function migrateLegacyMaintenanceData(env, allTables, addedColsByTable = n
   // Convert legacy hours column to duration_minutes when duration_minutes is 0 or was just added by ALTER TABLE
   const intCols = await getCols('maintenance_interventions');
   const intAdded = addedColsByTable.get('maintenance_interventions') || new Set();
-  for (const hourCol of ['hours', 'duration_hours', 'horas']) {
+  for (const hourCol of ['hours', 'duration_hours', 'horas', 'horas_trabajadas', 'worked_hours', 'horas_trabajo']) {
     if (intCols.has(hourCol)) {
       const cond = intAdded.has('duration_minutes')
         ? `CAST(COALESCE("${hourCol}", 0) AS REAL) > 0`
@@ -917,7 +935,7 @@ async function migrateLegacyMaintenanceData(env, allTables, addedColsByTable = n
     `UPDATE maintenance_contracts SET company_name = COALESCE((SELECT name FROM clients WHERE clients.id = maintenance_contracts.client_id), '') WHERE TRIM(COALESCE(company_name, '')) = '' AND client_id IS NOT NULL`
   ).run();
 
-  // Recover contract_id via client_id or single-contract fallback when legacy rows lack contract_id
+  // Recover contract_id via client_id or single-contract fallback when legacy rows lack or have orphaned contract_id
   const contractCountRow = await env.DB.prepare('SELECT count(*) AS n, min(id) AS single_id FROM maintenance_contracts').first();
   const singleContractId = Number(contractCountRow?.n) === 1 ? Number(contractCountRow.single_id) : null;
   for (const childTable of ['maintenance_interventions', 'maintenance_charges', 'maintenance_payments', 'maintenance_metrics']) {
@@ -929,9 +947,24 @@ async function migrateLegacyMaintenanceData(env, allTables, addedColsByTable = n
     }
     if (singleContractId) {
       await env.DB.prepare(
-        `UPDATE "${childTable}" SET contract_id = ? WHERE COALESCE(contract_id, 0) = 0`
+        `UPDATE "${childTable}" SET contract_id = ? WHERE COALESCE(contract_id, 0) = 0 OR contract_id NOT IN (SELECT id FROM maintenance_contracts)`
       ).bind(singleContractId).run();
     }
+  }
+
+  // Normalize non-ISO date strings (YYYY/MM/DD, DD/MM/YYYY, DD-MM-YYYY) -> YYYY-MM-DD
+  for (const [tbl, col] of [
+    ['maintenance_interventions', 'work_date'],
+    ['maintenance_charges', 'due_date'],
+    ['maintenance_payments', 'paid_at'],
+    ['maintenance_contracts', 'start_date'],
+  ]) {
+    await env.DB.prepare(
+      `UPDATE "${tbl}" SET "${col}" = replace(substr(TRIM("${col}"), 1, 10), '/', '-') WHERE TRIM(COALESCE("${col}", '')) GLOB '[0-9][0-9][0-9][0-9]/[0-9][0-9]/[0-9][0-9]*'`
+    ).run();
+    await env.DB.prepare(
+      `UPDATE "${tbl}" SET "${col}" = substr(TRIM("${col}"), 7, 4) || '-' || substr(TRIM("${col}"), 4, 2) || '-' || substr(TRIM("${col}"), 1, 2) WHERE TRIM(COALESCE("${col}", '')) GLOB '[0-9][0-9][-./][0-9][0-9][-./][0-9][0-9][0-9][0-9]*'`
+    ).run();
   }
 
   // Fallback date/period derivations when canonical date/period columns are still empty
@@ -947,6 +980,13 @@ async function migrateLegacyMaintenanceData(env, allTables, addedColsByTable = n
   await env.DB.prepare(
     `UPDATE maintenance_charges SET status = CASE WHEN paid_amount >= amount AND amount > 0 THEN 'Pagado' WHEN paid_amount > 0 THEN 'Parcial' ELSE status END WHERE status IN ('', 'Pendiente') AND paid_amount > 0`
   ).run();
+
+  // Ensure maintenance_metrics has unique index if legacy table lacked UNIQUE(contract_id, period)
+  try {
+    await env.DB.prepare(
+      'CREATE UNIQUE INDEX IF NOT EXISTS idx_maintenance_metrics_contract_period ON maintenance_metrics(contract_id, period)'
+    ).run();
+  } catch {}
 
   // Recover charge_id on maintenance_payments when 0
   const payCols = await getCols('maintenance_payments');
@@ -1089,6 +1129,35 @@ async function ensureWorkshopTables(env) {
 
 async function parseJsonBody(request) {
   try { return await request.json(); } catch { return null; }
+}
+
+async function upsertMaintenanceMetric(env, payload) {
+  const existing = await env.DB.prepare('SELECT id, d1_storage_mb FROM maintenance_metrics WHERE contract_id=? AND period=? ORDER BY id DESC LIMIT 1')
+    .bind(payload.contract_id, payload.period).first();
+  const storageMb = payload.source === 'cloudflare' && !(payload.d1_storage_mb > 0) && existing
+    ? Number(existing.d1_storage_mb || 0)
+    : payload.d1_storage_mb;
+  if (existing) {
+    await env.DB.prepare(`UPDATE maintenance_metrics SET
+      source=?, requests=?, worker_errors=?, d1_rows_read=?, d1_rows_written=?,
+      d1_read_queries=?, d1_write_queries=?, d1_storage_mb=?, days_collected=?,
+      days_expected=?, last_measured_at=?, note=? WHERE id=?`)
+      .bind(
+        payload.source, payload.requests, payload.worker_errors, payload.d1_rows_read, payload.d1_rows_written,
+        payload.d1_read_queries, payload.d1_write_queries, storageMb, payload.days_collected,
+        payload.days_expected, payload.last_measured_at, payload.note, existing.id
+      ).run();
+  } else {
+    await env.DB.prepare(`INSERT INTO maintenance_metrics (contract_id,period,source,requests,worker_errors,d1_rows_read,d1_rows_written,d1_read_queries,d1_write_queries,d1_storage_mb,days_collected,days_expected,last_measured_at,note)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+      .bind(
+        payload.contract_id, payload.period, payload.source, payload.requests, payload.worker_errors, payload.d1_rows_read,
+        payload.d1_rows_written, payload.d1_read_queries, payload.d1_write_queries, storageMb, payload.days_collected,
+        payload.days_expected, payload.last_measured_at, payload.note
+      ).run();
+  }
+  return env.DB.prepare('SELECT * FROM maintenance_metrics WHERE contract_id=? AND period=? ORDER BY id DESC LIMIT 1')
+    .bind(payload.contract_id, payload.period).first();
 }
 
 async function handleMaintenance(request, env, url) {
@@ -1364,16 +1433,12 @@ async function handleMaintenance(request, env, url) {
     }
     const last_measured_at = String(b.last_measured_at || new Date().toISOString().slice(0, 10)).trim();
     if (!validIsoDate(last_measured_at)) return error('La fecha de medición no es válida.');
-    await env.DB.prepare(`INSERT INTO maintenance_metrics (contract_id,period,source,requests,worker_errors,d1_rows_read,d1_rows_written,d1_read_queries,d1_write_queries,d1_storage_mb,days_collected,days_expected,last_measured_at,note)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-      ON CONFLICT(contract_id, period) DO UPDATE SET
-        source=excluded.source, requests=excluded.requests, worker_errors=excluded.worker_errors,
-        d1_rows_read=excluded.d1_rows_read, d1_rows_written=excluded.d1_rows_written,
-        d1_read_queries=excluded.d1_read_queries, d1_write_queries=excluded.d1_write_queries,
-        d1_storage_mb=excluded.d1_storage_mb, days_collected=excluded.days_collected,
-        days_expected=excluded.days_expected, last_measured_at=excluded.last_measured_at, note=excluded.note`)
-      .bind(contract_id, period, 'manual', requests, worker_errors, d1_rows_read, d1_rows_written, d1_read_queries, d1_write_queries, d1_storage_mb, days_collected, days_expected, last_measured_at, String(b.note || '').slice(0, 500)).run();
-    return json(await env.DB.prepare('SELECT * FROM maintenance_metrics WHERE contract_id=? AND period=?').bind(contract_id, period).first());
+    const savedMetric = await upsertMaintenanceMetric(env, {
+      contract_id, period, source: 'manual', requests, worker_errors, d1_rows_read, d1_rows_written,
+      d1_read_queries, d1_write_queries, d1_storage_mb, days_collected, days_expected, last_measured_at,
+      note: String(b.note || '').slice(0, 500),
+    });
+    return json(savedMetric);
   }
 
   const metricsCheckMatch = path.match(/^\/api\/maintenance\/contracts\/(\d+)\/metrics\/check$/);
@@ -1384,8 +1449,8 @@ async function handleMaintenance(request, env, url) {
     const b = (await parseJsonBody(request)) || {};
     const period = validPeriod(b.period) ? b.period : chileMonthKey();
     const envCfg = resolveCloudflareEnv(env);
-    const cfAccountId = String(contract.cf_account_id || envCfg.accountId || '').trim();
-    const cfApiToken = String(contract.cf_api_token || envCfg.apiToken || '').trim();
+    const cfAccountId = String(contract.cf_account_id || envCfg.accountId || '').replace(/[\r\n"']+/g, '').trim();
+    const cfApiToken = String(contract.cf_api_token || envCfg.apiToken || '').replace(/[\r\n]+/g, '').replace(/^Bearer\s+/i, '').trim();
     if (!cfApiToken || !cfAccountId) {
       const existing = await env.DB.prepare('SELECT * FROM maintenance_metrics WHERE contract_id=? AND period=?').bind(id, period).first();
       if (existing) {
@@ -1394,7 +1459,7 @@ async function handleMaintenance(request, env, url) {
       return error('Configura el Account ID y el Token de Cloudflare en el contrato o registra una medición manual.');
     }
     const cfWorkerName = normalizeCfWorkerName(contract.cf_worker_name || envCfg.workerName);
-    const cfD1Id = String(contract.cf_d1_id || envCfg.d1Id || '').trim();
+    const cfD1Id = String(contract.cf_d1_id || envCfg.d1Id || '').replace(/[\r\n"']+/g, '').trim();
     const startDate = `${period}-01`;
     const today = chileTodayKey();
     const endDate = period === chileMonthKey() ? today : endOfMonthDate(period);
@@ -1435,54 +1500,65 @@ async function handleMaintenance(request, env, url) {
           } }
         }`;
 
+    let workerOutcome, d1Outcome, storageOutcome;
     try {
-      const [workerOutcome, d1Outcome, storageOutcome] = await Promise.all([
+      [workerOutcome, d1Outcome, storageOutcome] = await Promise.all([
         queryCloudflareGraphql(cfApiToken, workerQuery, { accountTag: cfAccountId, start: startIso, end: endIso, ...(cfWorkerName ? { scriptName: cfWorkerName } : {}) }),
         queryCloudflareGraphql(cfApiToken, d1Query, { accountTag: cfAccountId, dateStart: startDate, dateEnd: endDate, ...(cfD1Id ? { databaseId: cfD1Id } : {}) }),
         queryCloudflareGraphql(cfApiToken, storageQuery, { accountTag: cfAccountId, dateStart: startDate, dateEnd: endDate, ...(cfD1Id ? { databaseId: cfD1Id } : {}) }).catch(() => ({ ok: false })),
       ]);
+    } catch (cfErr) {
+      const safeDetail = String(cfErr?.message || '').replaceAll(cfApiToken, '[redacted]').slice(0, 140);
+      return error(`No se pudo conectar con Cloudflare${safeDetail ? ` (${safeDetail})` : '.'}`, 502);
+    }
 
-      if (!workerOutcome.ok && !d1Outcome.ok) {
-        const rawErr = [workerOutcome.error, d1Outcome.error].filter((v, i, a) => v && a.indexOf(v) === i).join(' · ');
-        const retentionHint = period !== chileMonthKey() && /time|date|range|retention|limit|days|window/i.test(rawErr)
-          ? ` (Cloudflare Analytics solo conserva ~31 días hacia atrás; prueba consultar en ${chileMonthKey()}).`
-          : '';
-        return error((rawErr || 'Cloudflare rechazó la consulta. Verifica Account ID y permisos del token.') + retentionHint, 502);
-      }
+    if (!workerOutcome.ok && !d1Outcome.ok) {
+      const rawErr = [workerOutcome.error, d1Outcome.error].filter((v, i, a) => v && a.indexOf(v) === i).join(' · ');
+      const retentionHint = period !== chileMonthKey() && /time|date|range|retention|limit|days|window/i.test(rawErr)
+        ? ` (Cloudflare Analytics solo conserva ~31 días hacia atrás; prueba consultar en ${chileMonthKey()}).`
+        : '';
+      return error((rawErr || 'Cloudflare rechazó la consulta. Verifica Account ID y permisos del token.') + retentionHint, 502);
+    }
 
-      const workerGroups = workerOutcome.ok ? (workerOutcome.account.workersInvocationsAdaptive || []) : [];
-      const d1Groups = d1Outcome.ok ? (d1Outcome.account.d1AnalyticsAdaptiveGroups || []) : [];
-      const storageGroups = storageOutcome.ok ? (storageOutcome.account.d1StorageAdaptiveGroups || []) : [];
-      const requests = workerGroups.reduce((s, g) => s + (g.sum?.requests || 0), 0);
-      const worker_errors = workerGroups.reduce((s, g) => s + (g.sum?.errors || 0), 0);
-      const d1_read_queries = d1Groups.reduce((s, g) => s + (g.sum?.readQueries || 0), 0);
-      const d1_write_queries = d1Groups.reduce((s, g) => s + (g.sum?.writeQueries || 0), 0);
-      const d1_rows_read = d1Groups.reduce((s, g) => s + (g.sum?.rowsRead || 0), 0);
-      const d1_rows_written = d1Groups.reduce((s, g) => s + (g.sum?.rowsWritten || 0), 0);
-      const maxBytes = storageGroups.reduce((m, g) => Math.max(m, Number(g.max?.databaseSizeBytes) || 0), 0);
-      const d1_storage_mb = maxBytes > 0 ? Math.round((maxBytes / (1024 * 1024)) * 100) / 100 : 0;
-      const daysElapsed = Math.max(1, Number(endDate.slice(8, 10)));
-      const note = (!workerOutcome.ok || !d1Outcome.ok)
-        ? `Sincronización parcial desde Cloudflare (${!d1Outcome.ok ? 'D1 sin acceso o fuera de ventana de 31 días' : 'Worker sin acceso'}).`
-        : 'Medición sincronizada desde Cloudflare.';
+    const workerGroups = workerOutcome.ok ? (workerOutcome.account.workersInvocationsAdaptive || []) : [];
+    const d1Groups = d1Outcome.ok ? (d1Outcome.account.d1AnalyticsAdaptiveGroups || []) : [];
+    const storageGroups = storageOutcome.ok ? (storageOutcome.account.d1StorageAdaptiveGroups || []) : [];
+    const requests = workerGroups.reduce((s, g) => s + (g.sum?.requests || 0), 0);
+    const worker_errors = workerGroups.reduce((s, g) => s + (g.sum?.errors || 0), 0);
+    const d1_read_queries = d1Groups.reduce((s, g) => s + (g.sum?.readQueries || 0), 0);
+    const d1_write_queries = d1Groups.reduce((s, g) => s + (g.sum?.writeQueries || 0), 0);
+    const d1_rows_read = d1Groups.reduce((s, g) => s + (g.sum?.rowsRead || 0), 0);
+    const d1_rows_written = d1Groups.reduce((s, g) => s + (g.sum?.rowsWritten || 0), 0);
+    const maxBytes = storageGroups.reduce((m, g) => Math.max(m, Number(g.max?.databaseSizeBytes) || 0), 0);
+    const d1_storage_mb = maxBytes > 0 ? Math.round((maxBytes / (1024 * 1024)) * 100) / 100 : 0;
+    const daysElapsed = Math.max(1, Number(endDate.slice(8, 10)));
+    const note = (!workerOutcome.ok || !d1Outcome.ok)
+      ? `Sincronización parcial desde Cloudflare (${!d1Outcome.ok ? 'D1 sin acceso o fuera de ventana de 31 días' : 'Worker sin acceso'}).`
+      : 'Medición sincronizada desde Cloudflare.';
 
-      await env.DB.prepare(`INSERT INTO maintenance_metrics (contract_id,period,source,requests,worker_errors,d1_rows_read,d1_rows_written,d1_read_queries,d1_write_queries,d1_storage_mb,days_collected,days_expected,last_measured_at,note)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-        ON CONFLICT(contract_id, period) DO UPDATE SET
-          source='cloudflare', requests=excluded.requests, worker_errors=excluded.worker_errors,
-          d1_rows_read=excluded.d1_rows_read, d1_rows_written=excluded.d1_rows_written,
-          d1_read_queries=excluded.d1_read_queries, d1_write_queries=excluded.d1_write_queries,
-          d1_storage_mb=CASE WHEN excluded.d1_storage_mb > 0 THEN excluded.d1_storage_mb ELSE maintenance_metrics.d1_storage_mb END,
-          days_collected=excluded.days_collected, days_expected=excluded.days_expected,
-          last_measured_at=excluded.last_measured_at, note=excluded.note`)
-        .bind(id, period, 'cloudflare', requests, worker_errors, d1_rows_read, d1_rows_written, d1_read_queries, d1_write_queries, d1_storage_mb, daysElapsed, daysElapsed, today, note).run();
-      const metric = await env.DB.prepare('SELECT * FROM maintenance_metrics WHERE contract_id=? AND period=?').bind(id, period).first();
+    try {
+      const metric = await upsertMaintenanceMetric(env, {
+        contract_id: id,
+        period,
+        source: 'cloudflare',
+        requests,
+        worker_errors,
+        d1_rows_read,
+        d1_rows_written,
+        d1_read_queries,
+        d1_write_queries,
+        d1_storage_mb,
+        days_collected: daysElapsed,
+        days_expected: daysElapsed,
+        last_measured_at: today,
+        note,
+      });
       const message = (!workerOutcome.ok || !d1Outcome.ok)
         ? `Métricas actualizadas parcialmente (${!d1Outcome.ok ? `D1: ${d1Outcome.error}` : `Worker: ${workerOutcome.error}`}).`
         : 'Métricas actualizadas desde Cloudflare.';
       return json({ source: 'cloudflare', metric, message });
-    } catch {
-      return error('No se pudo conectar con Cloudflare.', 502);
+    } catch (dbErr) {
+      return error(`Cloudflare respondió, pero falló al guardar la medición en D1 (${String(dbErr?.message || 'error').slice(0, 140)}).`, 500);
     }
   }
 
