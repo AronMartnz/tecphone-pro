@@ -251,6 +251,7 @@ function openInterventionModal(contractId, item = null) {
 
 function openMetricsConfigModal(contract, period, metric) {
   const dialog = $('#detailDialog');
+  const numVal = v => Number(v || 0);
   dialog.innerHTML = `
     <div class="detail-head">
       <div><div class="eyebrow">Medición del sistema · ${esc(period)}</div><h2 id="detailTitle">Métricas y conexión Cloudflare</h2></div>
@@ -267,46 +268,95 @@ function openMetricsConfigModal(contract, period, metric) {
       <label class="form-field">Fecha última medición<input name="last_measured_at" type="date" value="${esc(metric?.last_measured_at || localTodayKey())}"></label>
       <label class="form-field">Días recopilados<input name="days_collected" type="number" min="0" max="31" value="${esc(metric?.days_collected ?? 0)}"></label>
       <label class="form-field">Días esperados del período<input name="days_expected" type="number" min="0" max="31" value="${esc(metric?.days_expected ?? 0)}"></label>
-      <label class="form-field full">Cloudflare Account ID (opcional para consulta en vivo)<input name="cf_account_id" value="${esc(contract.cf_account_id || '')}" placeholder="Account ID de Cloudflare"></label>
-      <label class="form-field full">Token API Cloudflare (solo lectura Analytics, se guarda en servidor)<input name="cf_api_token" type="password" placeholder="${contract.cf_configured ? '•••••••• (ya configurado; deja vacío para mantener)' : 'Pega token solo si quieres consultar en vivo'}"></label>
-      <div class="modal-actions full">
+      <label class="form-field full">Cloudflare Account ID (para consulta en vivo)<input name="cf_account_id" value="${esc(contract.cf_account_id || '')}" placeholder="Account ID de Cloudflare"></label>
+      <label class="form-field">Nombre del Worker (opcional)<input name="cf_worker_name" value="${esc(contract.cf_worker_name || '')}" placeholder="ej. corssen"></label>
+      <label class="form-field">ID base D1 (opcional)<input name="cf_d1_id" value="${esc(contract.cf_d1_id || '')}" placeholder="UUID de D1"></label>
+      <label class="form-field full">Token API Cloudflare (solo lectura Analytics, se guarda en servidor)<input name="cf_api_token" type="password" placeholder="${contract.cf_configured ? '•••••••• (ya configurado; deja vacío para mantener)' : 'Pega token con permiso Account Analytics Read'}"></label>
+      <div class="modal-actions full maint-modal-actions">
         <button type="button" class="button secondary" id="cancelMetricsBtn">Cancelar</button>
-        <button type="submit" class="button primary">Guardar medición <span>→</span></button>
+        <div class="profile-actions-right">
+          <button type="submit" class="button secondary" data-mode="save">Guardar</button>
+          <button type="submit" class="button primary" data-mode="check">Guardar y consultar <span>→</span></button>
+        </div>
       </div>
     </form>`;
   dialog.querySelector('.detail-close').onclick = () => dialog.close();
   dialog.querySelector('#cancelMetricsBtn').onclick = () => dialog.close();
   dialog.querySelector('#maintMetricsForm').onsubmit = async e => {
     e.preventDefault();
+    const mode = e.submitter?.dataset?.mode || 'save';
     const v = Object.fromEntries(new FormData(e.currentTarget));
+    const cfAccountId = String(v.cf_account_id || '').trim();
+    const cfWorkerName = String(v.cf_worker_name || '').trim();
+    const cfD1Id = String(v.cf_d1_id || '').trim();
+    const cfApiToken = String(v.cf_api_token || '').trim();
+    const cfChanged = cfAccountId !== (contract.cf_account_id || '')
+      || cfWorkerName !== (contract.cf_worker_name || '')
+      || cfD1Id !== (contract.cf_d1_id || '')
+      || Boolean(cfApiToken);
+
+    const metricChanged = !metric
+      ? [v.requests, v.worker_errors, v.d1_rows_read, v.d1_rows_written, v.d1_read_queries, v.d1_write_queries, v.d1_storage_mb, v.days_collected, v.days_expected].some(x => numVal(x) > 0)
+      : (
+        numVal(v.requests) !== numVal(metric.requests) ||
+        numVal(v.worker_errors) !== numVal(metric.worker_errors) ||
+        numVal(v.d1_rows_read) !== numVal(metric.d1_rows_read) ||
+        numVal(v.d1_rows_written) !== numVal(metric.d1_rows_written) ||
+        numVal(v.d1_read_queries) !== numVal(metric.d1_read_queries) ||
+        numVal(v.d1_write_queries) !== numVal(metric.d1_write_queries) ||
+        numVal(v.d1_storage_mb) !== numVal(metric.d1_storage_mb) ||
+        numVal(v.days_collected) !== numVal(metric.days_collected) ||
+        numVal(v.days_expected) !== numVal(metric.days_expected) ||
+        String(v.last_measured_at || '') !== String(metric.last_measured_at || '')
+      );
+
     try {
-      await api('/api/maintenance/metrics', {
-        method: 'PUT',
-        body: JSON.stringify({
-          contract_id: contract.id,
-          period,
-          requests: Number(v.requests || 0),
-          worker_errors: Number(v.worker_errors || 0),
-          d1_rows_read: Number(v.d1_rows_read || 0),
-          d1_rows_written: Number(v.d1_rows_written || 0),
-          d1_read_queries: Number(v.d1_read_queries || 0),
-          d1_write_queries: Number(v.d1_write_queries || 0),
-          d1_storage_mb: Number(v.d1_storage_mb || 0),
-          days_collected: Number(v.days_collected || 0),
-          days_expected: Number(v.days_expected || 0),
-          last_measured_at: v.last_measured_at,
-        }),
-      });
-      if (v.cf_account_id !== contract.cf_account_id || v.cf_api_token) {
+      if (cfChanged) {
         await api(`/api/maintenance/contracts/${contract.id}`, {
           method: 'PUT',
-          body: JSON.stringify({ cf_account_id: v.cf_account_id, ...(v.cf_api_token ? { cf_api_token: v.cf_api_token } : {}) }),
+          body: JSON.stringify({
+            cf_account_id: cfAccountId,
+            cf_worker_name: cfWorkerName,
+            cf_d1_id: cfD1Id,
+            ...(cfApiToken ? { cf_api_token: cfApiToken } : {}),
+          }),
         });
       }
-      dialog.close();
-      notify('Medición actualizada.');
+      if (metricChanged || (mode === 'save' && !cfChanged)) {
+        await api('/api/maintenance/metrics', {
+          method: 'PUT',
+          body: JSON.stringify({
+            contract_id: contract.id,
+            period,
+            requests: numVal(v.requests),
+            worker_errors: numVal(v.worker_errors),
+            d1_rows_read: numVal(v.d1_rows_read),
+            d1_rows_written: numVal(v.d1_rows_written),
+            d1_read_queries: numVal(v.d1_read_queries),
+            d1_write_queries: numVal(v.d1_write_queries),
+            d1_storage_mb: numVal(v.d1_storage_mb),
+            days_collected: numVal(v.days_collected),
+            days_expected: numVal(v.days_expected),
+            last_measured_at: v.last_measured_at,
+          }),
+        });
+      }
+      if (mode === 'check') {
+        const res = await api(`/api/maintenance/contracts/${contract.id}/metrics/check`, {
+          method: 'POST',
+          body: JSON.stringify({ period }),
+        });
+        dialog.close();
+        notify(res.message || 'Métricas actualizadas desde Cloudflare.');
+      } else {
+        dialog.close();
+        notify(cfChanged && !metricChanged ? 'Conexión Cloudflare guardada.' : 'Medición actualizada.');
+      }
       await renderMaintenance();
-    } catch (err) { notify(err.message); }
+    } catch (err) {
+      notify(err.message);
+      if (cfChanged) await renderMaintenance();
+    }
   };
   dialog.showModal();
 }
@@ -478,8 +528,8 @@ async function renderMaintenance() {
           <button class="button secondary" id="maintConfigCfBtn" type="button">Registrar medición / Configurar</button>
         </div>
         <div class="maint-cf-status">
-          <span class="status-dot ${c.cf_configured || m ? 'ok' : ''}"></span>
-          <strong>${c.cf_configured ? 'Conectado' : m ? 'Medición registrada' : 'Sin medición'}</strong>
+          <span class="status-dot ${(c.cf_configured && c.cf_account_id) || m ? 'ok' : ''}"></span>
+          <strong>${c.cf_configured && c.cf_account_id ? `Conectado${c.cf_worker_name ? ` · Worker ${esc(c.cf_worker_name)}` : ''}` : c.cf_configured ? 'Falta Account ID' : c.cf_account_id ? 'Falta Token API' : m ? 'Medición registrada' : 'Sin medición'}</strong>
         </div>
         <p class="maint-note">· ${esc(c.cf_description || 'Solicitudes, errores y base de datos del sistema del cliente')}</p>
         <div class="table-wrap">
@@ -559,6 +609,10 @@ async function renderMaintenance() {
     $('#maintConfigCfBtn').onclick = () => openMetricsConfigModal(c, data.period, m);
 
     $('#maintCheckCfBtn').onclick = async () => {
+      const btn = $('#maintCheckCfBtn');
+      const prevLabel = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = 'Consultando...';
       try {
         const res = await api(`/api/maintenance/contracts/${c.id}/metrics/check`, {
           method: 'POST',
@@ -568,6 +622,11 @@ async function renderMaintenance() {
         await renderMaintenance();
       } catch (err) {
         notify(err.message);
+      } finally {
+        if (btn.isConnected) {
+          btn.disabled = false;
+          btn.textContent = prevLabel;
+        }
       }
     };
 
