@@ -595,7 +595,7 @@ const LEGACY_TEXT_COLUMNS = {
     ['cf_api_token', ['cloudflare_api_token', 'cloudflare_token', 'cf_token', 'api_token', 'token', 'analytics_token', 'cf_key', 'cloudflare_key']],
   ],
   maintenance_interventions: [
-    ['work_date', ['intervention_date', 'service_date', 'date', 'fecha', 'occurred_at', 'done_at', 'performed_at', 'event_date', 'created_date', 'fecha_trabajo', 'fecha_intervencion', 'performed_on', 'worked_at', 'activity_date', 'log_date', 'fecha_servicio', 'fecha_atencion', 'fecha_registro', 'dia', 'day', 'executed_at', 'completed_at']],
+    ['work_date', ['intervention_date', 'service_date', 'date', 'fecha', 'occurred_at', 'done_at', 'performed_at', 'event_date', 'created_date', 'fecha_trabajo', 'fecha_intervencion', 'performed_on', 'worked_at', 'activity_date', 'log_date', 'fecha_servicio', 'fecha_atencion', 'fecha_registro', 'dia', 'day', 'executed_at', 'completed_at', 'started_at', 'logged_at', 'recorded_at', 'timestamp']],
     ['category', ['type', 'kind', 'categoria', 'tipo', 'clase', 'service_type', 'work_type']],
     ['description', ['title', 'summary', 'detail', 'details', 'work', 'descripcion', 'detalle', 'tarea', 'actividad', 'trabajo', 'resumen', 'asunto', 'concepto', 'detalle_trabajo', 'descripcion_trabajo', 'trabajo_realizado', 'titulo', 'nombre', 'motivo', 'servicio']],
     ['notes', ['internal_notes', 'comment', 'comments', 'observaciones']],
@@ -1132,21 +1132,42 @@ async function parseJsonBody(request) {
 }
 
 async function upsertMaintenanceMetric(env, payload) {
-  const existing = await env.DB.prepare('SELECT d1_storage_mb FROM maintenance_metrics WHERE contract_id=? AND period=? LIMIT 1')
+  const colsInfo = await tableColumns(env, 'maintenance_metrics');
+  const monthPkOnly = colsInfo.some(c => c.name === 'month' && c.pk) && !colsInfo.some(c => c.name === 'contract_id' && c.pk);
+  let existing = await env.DB.prepare('SELECT d1_storage_mb FROM maintenance_metrics WHERE contract_id=? AND period=? LIMIT 1')
     .bind(payload.contract_id, payload.period).first();
+  let matchByMonthOnly = false;
+  if (!existing && monthPkOnly) {
+    existing = await env.DB.prepare('SELECT d1_storage_mb FROM maintenance_metrics WHERE month=? LIMIT 1')
+      .bind(payload.period).first();
+    if (existing) matchByMonthOnly = true;
+  }
   const storageMb = payload.source === 'cloudflare' && !(payload.d1_storage_mb > 0) && existing
     ? Number(existing.d1_storage_mb || 0)
     : payload.d1_storage_mb;
   if (existing) {
-    await env.DB.prepare(`UPDATE maintenance_metrics SET
-      source=?, requests=?, worker_errors=?, d1_rows_read=?, d1_rows_written=?,
-      d1_read_queries=?, d1_write_queries=?, d1_storage_mb=?, days_collected=?,
-      days_expected=?, last_measured_at=?, note=? WHERE contract_id=? AND period=?`)
-      .bind(
-        payload.source, payload.requests, payload.worker_errors, payload.d1_rows_read, payload.d1_rows_written,
-        payload.d1_read_queries, payload.d1_write_queries, storageMb, payload.days_collected,
-        payload.days_expected, payload.last_measured_at, payload.note, payload.contract_id, payload.period
-      ).run();
+    if (matchByMonthOnly) {
+      await env.DB.prepare(`UPDATE maintenance_metrics SET
+        contract_id=?, period=?, source=?, requests=?, worker_errors=?, d1_rows_read=?, d1_rows_written=?,
+        d1_read_queries=?, d1_write_queries=?, d1_storage_mb=?, days_collected=?,
+        days_expected=?, last_measured_at=?, note=? WHERE month=?`)
+        .bind(
+          payload.contract_id, payload.period, payload.source, payload.requests, payload.worker_errors,
+          payload.d1_rows_read, payload.d1_rows_written, payload.d1_read_queries, payload.d1_write_queries,
+          storageMb, payload.days_collected, payload.days_expected, payload.last_measured_at, payload.note,
+          payload.period
+        ).run();
+    } else {
+      await env.DB.prepare(`UPDATE maintenance_metrics SET
+        source=?, requests=?, worker_errors=?, d1_rows_read=?, d1_rows_written=?,
+        d1_read_queries=?, d1_write_queries=?, d1_storage_mb=?, days_collected=?,
+        days_expected=?, last_measured_at=?, note=? WHERE contract_id=? AND period=?`)
+        .bind(
+          payload.source, payload.requests, payload.worker_errors, payload.d1_rows_read, payload.d1_rows_written,
+          payload.d1_read_queries, payload.d1_write_queries, storageMb, payload.days_collected,
+          payload.days_expected, payload.last_measured_at, payload.note, payload.contract_id, payload.period
+        ).run();
+    }
   } else {
     const insertCols = [
       'contract_id', 'period', 'source', 'requests', 'worker_errors', 'd1_rows_read', 'd1_rows_written',
@@ -1158,12 +1179,13 @@ async function upsertMaintenanceMetric(env, payload) {
       payload.days_expected, payload.last_measured_at, payload.note,
     ];
     const existingSet = new Set(insertCols);
-    const colsInfo = await tableColumns(env, 'maintenance_metrics');
     for (const col of colsInfo) {
-      if (!SAFE_IDENT_RE.test(col.name) || existingSet.has(col.name) || col.pk) continue;
-      if (col.notnull && col.dflt_value === null) {
+      if (!SAFE_IDENT_RE.test(col.name) || existingSet.has(col.name)) continue;
+      if (col.pk && col.name === 'id' && /INT/i.test(String(col.type || ''))) continue;
+      const isMonthAlias = /^(month|billing_month|periodo|mes)$/i.test(col.name);
+      if ((col.notnull && col.dflt_value === null) || col.pk || isMonthAlias) {
         insertCols.push(col.name);
-        if (/^(month|billing_month|periodo|mes)$/i.test(col.name)) {
+        if (isMonthAlias) {
           insertVals.push(payload.period);
         } else if (/^(worker_requests|total_requests|solicitudes)$/i.test(col.name)) {
           insertVals.push(payload.requests);
